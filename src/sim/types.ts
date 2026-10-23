@@ -86,6 +86,8 @@ export interface Snapshot {
   game: GameDefinition
   scoreLimit: number
   autoFuel: { red: number; blue: number }
+  towerPoints: { red: number; blue: number }
+  opponentPresent: boolean
   stats?: MatchStatsView
 }
 

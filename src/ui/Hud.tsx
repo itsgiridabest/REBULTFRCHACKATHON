@@ -42,7 +42,9 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
         <div className="score-block">
           <div className="score-team red">
             <span className="score-label">RED</span>
-            <span className="score-value">{snapshot.redScore}</span>
+            <span className="score-value" data-testid="red-score">
+              {snapshot.redScore}
+            </span>
           </div>
           <div className="clock-block">
             <span className="clock" data-testid="clock">
@@ -50,10 +52,19 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             </span>
             <span className="phase">{snapshot.phaseLabel}</span>
           </div>
-          <div className="score-team blue">
-            <span className="score-value">{snapshot.blueScore}</span>
-            <span className="score-label">BLUE</span>
-          </div>
+          {snapshot.opponentPresent ? (
+            <div className="score-team blue">
+              <span className="score-value" data-testid="blue-score">
+                {snapshot.blueScore}
+              </span>
+              <span className="score-label">BLUE</span>
+            </div>
+          ) : (
+            <div className="score-team target">
+              <span className="score-label">TARGET</span>
+              <span className="score-value target-value">{snapshot.scoreLimit}</span>
+            </div>
+          )}
         </div>
 
         <div className="status-block">
@@ -88,6 +99,8 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             <span>Rotate CCW</span>
             <span className="key">E</span>
             <span>Rotate CW</span>
+            <span className="key">F</span>
+            <span>Launch FUEL</span>
             <span className="key">R</span>
             <span>Reset robot</span>
             <span className="key">Space</span>
@@ -116,15 +129,30 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             </strong>
           </div>
           <div className="telemetry-row">
-            <span>FUEL</span>
+            <span>FUEL HELD</span>
             <strong data-testid="fuel">
               {snapshot.held} / {snapshot.capacity}
             </strong>
+          </div>
+          <div className="telemetry-row">
+            <span>FUEL SCORED</span>
+            <strong data-testid="fuel-scored">{snapshot.redFuel}</strong>
           </div>
           <div className="hub-status">
             <span className={`hub-dot ${snapshot.hubActive.red ? 'active' : ''}`} /> RED HUB
             <span className={`hub-dot ${snapshot.hubActive.blue ? 'active' : ''}`} /> BLUE HUB
           </div>
+          {snapshot.climbProgress > 0 ? (
+            <div className="climb-meter">
+              <span>CLIMB</span>
+              <div className="climb-track">
+                <div
+                  className="climb-fill"
+                  style={{ width: `${Math.round(snapshot.climbProgress * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
         </section>
       </div>
     </div>

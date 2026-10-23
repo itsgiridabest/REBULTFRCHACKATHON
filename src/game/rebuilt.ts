@@ -111,7 +111,7 @@ export const REBUILT: GameDefinition = {
     red: { x: -5.35, z: -2.85, yaw: Math.PI / 2 },
     blue: { x: 5.35, z: 2.85, yaw: -Math.PI / 2 },
   },
-  parScore: 40,
+  parScore: 30,
 }
 
 export const GAME_DEFINITIONS: Record<string, GameDefinition> = {

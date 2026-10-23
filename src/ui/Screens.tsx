@@ -4,6 +4,7 @@ const CONTROL_ROWS: Array<[string, string]> = [
   ['W / S', 'Drive forward / reverse'],
   ['A / D', 'Strafe left / right'],
   ['Q / E', 'Rotate counter-clockwise / clockwise'],
+  ['F', 'Launch a held FUEL'],
   ['R', 'Reset robot to the starting line'],
   ['Space', 'Emergency stop'],
   ['Esc', 'Pause / resume'],
@@ -58,25 +59,34 @@ export function StartScreen({
               <span className="title-accent">FIELD</span>
             </h1>
             <p className="lead">
-              Drive a swerve robot on a browser-scale REBUILT field. Collect FUEL, score in the
-              HUB, and climb the TOWER before the clock runs out.
+              Play a full 2:40 REBUILT match. Collect FUEL, score in your HUB while it is active,
+              and dock at the TOWER before the buzzer.
             </p>
             <ul className="feature-list">
               <li>
-                <span className="feature-index">01</span> Fixed-step physics with real collisions
+                <span className="feature-index">01</span> Physical FUEL, intake and arcing launches
               </li>
               <li>
-                <span className="feature-index">02</span> Acceleration-limited swerve drivetrain
+                <span className="feature-index">02</span> Active / inactive HUB shifts and a live clock
               </li>
               <li>
                 <span className="feature-index">03</span> {snapshot.game.field.lengthM.toFixed(2)} m ×{' '}
                 {snapshot.game.field.widthM.toFixed(2)} m field, built from the 2026 manual
               </li>
             </ul>
-            <button className="btn btn-primary" onClick={onStart} type="button">
-              ENTER THE FIELD
+            <button
+              className="btn btn-primary"
+              onClick={onStart}
+              type="button"
+              data-testid="start-match"
+            >
+              START MATCH
               <span aria-hidden="true"> →</span>
             </button>
+            <p className="fineprint start-note">
+              Solo match against a {snapshot.scoreLimit}-point target until AI opponents arrive in
+              the next milestone. Press Esc at any time to pause.
+            </p>
           </div>
 
           <aside className="start-side">
@@ -104,6 +114,14 @@ export function StartScreen({
                   <span>FUEL CAP.</span>
                   <strong>{snapshot.capacity}</strong>
                 </div>
+                <div>
+                  <span>MATCH</span>
+                  <strong>2:40</strong>
+                </div>
+                <div>
+                  <span>TARGET</span>
+                  <strong>{snapshot.scoreLimit}</strong>
+                </div>
               </div>
             </div>
 
@@ -125,6 +143,95 @@ export function StartScreen({
           Fan-made, unofficial approximation of the 2026 FIRST Robotics Competition game REBUILT.
           Not affiliated with FIRST. Not competition-accurate. Rules and dimensions are simplified
           for playable browser simulation.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+export function ResultsScreen({
+  snapshot,
+  onRestart,
+  onMenu,
+}: {
+  snapshot: Snapshot
+  onRestart: () => void
+  onMenu: () => void
+}) {
+  const targetMet = snapshot.redScore >= snapshot.scoreLimit
+  const headline = snapshot.opponentPresent
+    ? snapshot.outcome === 'win'
+      ? 'VICTORY'
+      : snapshot.outcome === 'loss'
+        ? 'DEFEAT'
+        : 'DRAW'
+    : targetMet
+      ? 'TARGET MET'
+      : 'MATCH COMPLETE'
+
+  return (
+    <div className="screen">
+      <div className="screen-card results-card">
+        <p className="eyebrow">FINAL RESULT · {snapshot.gameName}</p>
+        <h2 data-testid="result-headline">{headline}</h2>
+
+        <div className="result-scoreboard">
+          <div className="result-team red">
+            <span>RED ALLIANCE</span>
+            <strong data-testid="results-score">{snapshot.redScore}</strong>
+            <small>{snapshot.redFuel} FUEL SCORED</small>
+          </div>
+          <span className="result-vs">:</span>
+          {snapshot.opponentPresent ? (
+            <div className="result-team blue">
+              <span>BLUE ALLIANCE</span>
+              <strong>{snapshot.blueScore}</strong>
+              <small>{snapshot.blueFuel} FUEL SCORED</small>
+            </div>
+          ) : (
+            <div className="result-team target">
+              <span>PRACTICE TARGET</span>
+              <strong>{snapshot.scoreLimit}</strong>
+              <small>{targetMet ? 'TARGET REACHED' : 'TARGET MISSED'}</small>
+            </div>
+          )}
+        </div>
+
+        <div className="result-stats">
+          <div>
+            <span>FUEL SCORED</span>
+            <strong>{snapshot.redFuel}</strong>
+          </div>
+          <div>
+            <span>TOWER POINTS</span>
+            <strong>{snapshot.towerPoints.red}</strong>
+          </div>
+          <div>
+            <span>FUEL CAPACITY</span>
+            <strong>{snapshot.capacity}</strong>
+          </div>
+          <div>
+            <span>ROBOT</span>
+            <strong>{snapshot.robotName}</strong>
+          </div>
+        </div>
+
+        <p className="muted">
+          {snapshot.opponentPresent
+            ? 'Full REBUILT lifecycle with active/inactive HUB shifts and end-game climbing.'
+            : 'Solo timed match. AI opponents arrive in the next milestone.'}
+        </p>
+
+        <div className="button-row">
+          <button className="btn btn-primary" onClick={onRestart} type="button" data-testid="play-again">
+            PLAY AGAIN
+          </button>
+          <button className="btn" onClick={onMenu} type="button">
+            RETURN TO MENU
+          </button>
+        </div>
+        <p className="fineprint">
+          Unofficial approximation of FRC REBUILT. Not competition-accurate.
         </p>
       </div>
     </div>

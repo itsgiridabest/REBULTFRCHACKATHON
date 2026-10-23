@@ -48,6 +48,10 @@ export class InputController {
     this.pressed.clear()
   }
 
+  isDown(code: string): boolean {
+    return this.down.has(code)
+  }
+
   /** Consume a one-shot key press (state is cleared each simulation step). */
   consume(code: string): boolean {
     if (!this.pressed.has(code)) return false

@@ -2,13 +2,13 @@
 
 A browser-based single-player robotics simulator inspired by the **2026 FIRST Robotics
 Competition game, REBUILT presented by Haas**. Drive a swerve robot around a browser-scale
-REBUILT field with fixed-step physics, a third-person camera and a readable HUD.
+REBUILT field, collect FUEL, score in the HUB, and finish a full match.
 
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.1 — playable robot.** Game pieces, scoring, AI opponents, robot
-selection and practice modes are added in later milestones (see [Roadmap](#roadmap)).
+**Current milestone: v0.2 — game pieces and scoring.** AI opponents, robot selection,
+practice modes and multiplayer come later (see [Roadmap](#roadmap)).
 
 ## Stack
 
@@ -42,7 +42,7 @@ Quality checks:
 ```bash
 npm run typecheck  # tsc -b, strict
 npm run lint       # ESLint
-npm test           # Vitest (Node environment; Rapier WASM works headless)
+npm test           # Vitest (Node; Rapier WASM runs headless)
 ```
 
 ## Controls
@@ -52,51 +52,78 @@ npm test           # Vitest (Node environment; Rapier WASM works headless)
 | W / S | Drive forward / reverse |
 | A / D | Strafe left / right (swerve) |
 | Q / E | Rotate counter-clockwise / clockwise |
+| F | Launch held FUEL (hold to keep firing) |
 | R | Reset robot to the red starting line |
 | Space | Toggle emergency stop |
 | Esc | Pause / resume |
 | G | Toggle the 1 m development grid |
 
-The HUD shows speed (m/s), heading (degrees from +Z), field position (m), robot selection,
-practice clock, FPS and simulation status. The camera follows the robot from behind.
+The HUD shows the match clock, period (AUTO / TRANSITION / SHIFT 1–4 / END GAME), scores,
+active/inactive HUB lights, FUEL held, FUEL scored, speed, heading, position, climb progress,
+robot selection, FPS and simulation status.
 
-## Units and field
+## The game (REBUILT 2026, simplified)
 
-All simulation units are **meters, seconds, kilograms and radians**.
+Rules are based on the official 2026 FRC Game Manual. The simulator is a deliberately
+simplified approximation and is **not competition-accurate**.
 
-| Item | Value | Source |
+| Item | Simulator value | Source |
 | --- | --- | --- |
-| Field | 16.54 m × 8.07 m (651.2 in × 317.7 in) | 2026 FRC Game Manual §5.2 |
-| HUB footprint / height | 1.19 m × 1.19 m, 1.83 m tall | §5.4 (47 in square, 72 in opening height) |
-| HUB opening | 1.06 m across | §5.4 (41.7 in) |
+| Field | 16.54 m × 8.07 m (651.2 in × 317.7 in) | 2026 Manual §5.2 |
+| HUB | 1.19 m square, 1.83 m opening height, 1.06 m opening | §5.4 |
 | BUMP | 1.128 m deep × 1.854 m wide × 0.165 m tall | §5.5 |
-| TOWER | 1.143 m deep × 1.251 m wide × 1.988 m tall | §5.8 |
-| FUEL | 0.15 m diameter, 0.215 kg | §5.10.1 (5.91 in, 0.448–0.500 lb) |
-| Match | 20 s AUTO + 2:20 TELEOP (incl. 30 s END GAME) | §6.4 |
-| Scoring | FUEL in active HUB = 1 pt; TOWER L1/L2/L3 = 10/20/30 pts | §6.5.3 |
+| TOWER | 1.143 m × 1.251 m × 1.988 m, rungs at 0.686 / 1.143 / 1.6 m | §5.8 |
+| FUEL | 0.15 m diameter, 0.215 kg | §5.10.1 |
+| Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
+| HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB | §6.5.3 |
+| TOWER scoring | 15 AUTO L1; 10/20/30 TELEOP L1/L2/L3 | §6.5.3 |
+| Solo target | 30 points (practice benchmark, not an official rule) | — |
 
-Element positions are simplified nominal centers derived from the published dimensions.
-This is not a scale CAD reproduction of the official field.
+Implemented lifecycle:
+
+1. **AUTO** (0:20) — both HUBs active, player can drive and score, level-1 climb docking.
+2. **TRANSITION** (0:10) — both HUBs active.
+3. **SHIFT 1–4** (4 × 0:25) — the alliance with more AUTO FUEL is inactive for SHIFT 1; the
+   active HUB alternates each shift. Ties choose red deterministically (real FMS chooses at random).
+4. **END GAME** (0:30) — both HUBs active. Dock in your TOWER zone and hold still for 2.5 s
+   to score the simulated mid-rung climb (20 pts).
+5. **COMPLETE** — final score and results screen; replay or return to the menu.
+
+Simplifications:
+
+- 72 FUEL pieces instead of the ~504 staged at a real event; scored pieces are recycled into
+  the neutral zone instead of being re-fed by human players.
+- The player may drive during AUTO (real rules prohibit driver input during AUTO).
+- FUEL intake is automatic on contact; capacity is capped at 8 (real REBUILT allows control
+  of any number of pieces). Held pieces are visible in the hopper.
+- Firing uses a **shot solution**: if the robot is facing its own HUB within 8.5 m, the launch
+  velocity is computed as a ballistic arc into the top opening. Otherwise it fires straight
+  ahead with a fixed arc. The FUEL remains a real physics body that can hit the rim, robots
+  or the field.
+- Climbing is a stationary dock in the tower zone, not a rung-by-rung climbing mechanism.
+- No penalties, human players, outposts/chutes, AMP, co-opertition or ranking points.
 
 ## Architecture
 
 ```
 src/
   App.tsx                 React shell + simulation lifecycle
-  ui/                     HUD and overlay screens (React, 10 Hz snapshots)
+  ui/                     HUD, start/pause/results screens (React, 10 Hz snapshots)
   sim/
-    Simulation.ts         Fixed-step loop, input actions, camera, snapshot bus
-    config.ts             Field/physics/camera constants, all in SI units
-    field.ts              Field meshes, markings and static Rapier colliders
+    Simulation.ts         Fixed-step loop, match integration, camera, snapshot bus
+    config.ts             Field/physics/camera constants, SI units
+    field.ts              Field meshes, markings, HUB geometry and static colliders
     robot.ts              Robot entity: rigid body + controller + visual model
     robotMesh.ts          Original low-poly placeholder robot geometry
     drivetrain.ts         Acceleration-limited holonomic drive + yaw servo
+    fuel.ts               FUEL spawning, pickups, launch solution, hub detection
     input.ts              Keyboard state and edge-triggered actions
     scene.ts              Renderer, scene, camera, lights, disposal
   game/
+    match.ts              Match lifecycle, clock, HUB shifts, scoring, outcome
     types.ts              Season-agnostic game definition schema
-    rebuilt.ts            REBUILT 2026 rules data (field, pieces, timing, scoring)
-  robots/specs.ts         Robot configurations, separated from physics and rendering
+    rebuilt.ts            REBUILT 2026 data (field, pieces, timing, scoring)
+  robots/specs.ts         Robot configurations, separate from physics and rendering
   lib/format.ts           Clock/heading/speed formatting
 ```
 
@@ -104,16 +131,17 @@ Key design decisions:
 
 - **Fixed-step physics** at 1/60 s with bounded sub-steps, decoupled from rendering.
 - **Three separated layers:** visual mesh, Rapier rigid body, drivetrain controller.
-- **No position writes during driving.** The swerve controller applies force-limited
-  impulses toward a velocity target; walls, robots and pieces are resolved by Rapier.
-  Reset is the only teleport and is explicit.
-- **Traction model.** Ground contact friction for the chassis is suppressed (Min combine
-  rule) because wheel traction is represented by the controller's `maxAccelMs2` limit.
-  This avoids carpet friction scrubbing the chassis and fighting the motors.
-- **Planar robots.** X/Z rotation is locked; yaw uses a torque-limited servo with an
-  explicit yaw inertia. This is documented as a simplification.
-- **React never runs per frame.** The simulation publishes an immutable snapshot at 10 Hz;
-  rendering is entirely outside React.
+- **No position writes during driving.** Force-limited impulses track a velocity target;
+  boundaries, robots and FUEL are resolved by Rapier. Reset and piece respawn are the only
+  explicit teleports.
+- **Traction model.** Chassis ground friction is suppressed with a Min combine rule; wheel
+  traction is represented by the controller's acceleration limit. This avoids carpet friction
+  scrubbing the chassis and fighting the motors.
+- **Rules are data.** Match timing, HUB values, tower values, FUEL count and spawn zones live
+  in `GameDefinition`; the lifecycle controller reads them rather than hardcoding REBUILT.
+- **React never runs per frame.** Snapshots are published at 10 Hz; rendering happens outside
+  React. FUEL meshes use one shared geometry and material.
+- **Bounded simulation.** One player + 72 FUEL, sleeping ball bodies, fixed AI budgets (v0.3).
 
 ## Deployment
 
@@ -127,10 +155,10 @@ The app is a static Vite build, deployable on Vercel with no functions:
 
 ## Assets and licensing
 
-All robot and field geometry in this milestone is **original placeholder geometry** created
-for this project. No CAD, textures, logos, team names, or other assets from FRC teams are
-included. Team 2910 ("Jack in the Bot") and Team 254 ("The Cheesy Poofs") are not affiliated
-with this project; their robots are not reproduced here.
+All robot and field geometry is **original placeholder geometry** created for this project.
+No CAD, textures, logos, team names, or other assets from FRC teams are included. Team 2910
+("Jack in the Bot") and Team 254 ("The Cheesy Poofs") are not affiliated with this project;
+their robots are not reproduced here.
 
 Third-party software licenses:
 
@@ -139,46 +167,48 @@ Third-party software licenses:
 - React — MIT
 - Vite — MIT
 
-Any future robot model would need a verified license and attribution before inclusion. The
-simulator will keep an original placeholder and clearly label it when no suitable licensed
-model exists.
+Any future robot model must have a verified license and attribution before inclusion. When no
+suitable licensed model exists, the simulator keeps an original placeholder and labels it.
 
-## Testing performed (v0.1)
+## Testing performed (v0.2)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — 10 tests passed (formatting plus Rapier physics: acceleration, top speed,
-  braking, holonomic strafe, yaw-rate limit and boundary collision).
-- `npm run build` — passed (single client bundle; no server output).
-- Headless Chromium smoke check (Playwright, software WebGL): field loads with no console
-  or page errors, start button works, robot accelerates to 4.6 m/s, coasts/brakes, turns,
-  e-stop toggles, pause overlay appears, reset returns to the starting line, and the robot
-  remains inside the field after a long drive.
+- `npm test` — **19 tests passed**:
+  - formatting helpers,
+  - Rapier drivetrain acceleration, top speed, braking, strafe, yaw limit and wall collision,
+  - match phases, HUB alternation, inactive-hub scoring, tower awards and win/loss/tie,
+  - FUEL intake, ballistic hub scoring and inactive-hub recycling using the real field colliders.
+- `npm run build` — passed.
+- Headless Chromium smoke check (Playwright, software WebGL): no console/page errors, match
+  starts, the clock counts down, FUEL is collected, FUEL launches score in the HUB, the pause
+  overlay works, the results screen appears after the match ends, and Play Again resets the
+  clock and score.
 
 ### Performance note
 
 The headless test environment uses SwiftShader (CPU rendering) and reports ~10–13 FPS at
 1280×800; this is **not** representative of a GPU-backed browser. The 60 FPS target has not
-been verified on real hardware. Physics itself is cheap (one rigid body, ~80 static meshes);
-the renderer is the limiting factor under software rasterization.
+been verified on real hardware. Physically the scene is small (one robot, 72 sphere bodies,
+static field), so rendering is expected to be the limiting factor.
 
-## Known limitations (v0.1)
+## Known limitations (v0.2)
 
-- No game pieces, scoring, match clock or AI yet (planned v0.2–v0.3).
-- Robot is a single placeholder configuration; no robot selection screen yet.
-- Bumpers/chassis bodies are simplified to one cuboid collider.
-- Camera can pass through the alliance wall when reversing near a wall; it is a chase
-  camera without collision resolution.
-- FUEL spawning caps at 72 pieces (real matches stage ~504) to bound browser load.
-- Rapier's inlined WASM makes the initial JS bundle large (~1.9 MB gzipped). Loading is
-  local/static and cached by the browser.
-- Only metric units are supported; the imperial sources are documented above.
+- No AI opponents yet; the solo match compares against a target rather than an opponent.
+- No robot selection screen; one placeholder swerve configuration.
+- FUEL launch uses a gameplay shot solution rather than a flywheel/hood model.
+- Bumpers/chassis are simplified to one cuboid collider.
+- Camera can pass through the alliance wall when reversing near a wall.
+- Only the REBUILT game is configured; adding another season requires a new `GameDefinition`
+  and a matching scoring-rule implementation in the lifecycle controller.
+- Rapier's inlined WASM makes the initial JS bundle large (~1.9 MB gzipped); it is a static,
+  cacheable asset.
+- No sound or input remapping yet.
 
 ## Roadmap
 
-- **v0.2** FUEL pieces, intake/launch, HUB scoring, active/inactive hubs, match clock,
-  results and restart.
-- **v0.3** Deterministic autonomous AI opponents with navigation, recovery and scoring.
+- **v0.3** Deterministic autonomous AI opponents with waypoint navigation, recovery, FUEL
+  collection, scoring and difficulty levels.
 - **v0.4** Robot selection, distinct configurations, optional licensed model loading.
 - **v0.5** Free practice, scoring challenge, autonomous challenge, AI match, settings and
   local statistics.

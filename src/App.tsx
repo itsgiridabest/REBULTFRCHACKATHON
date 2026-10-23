@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Simulation } from './sim/Simulation'
 import type { Snapshot } from './sim/types'
 import { Hud } from './ui/Hud'
-import { ErrorScreen, LoadingScreen, PauseScreen, StartScreen } from './ui/Screens'
+import {
+  ErrorScreen,
+  LoadingScreen,
+  PauseScreen,
+  ResultsScreen,
+  StartScreen,
+} from './ui/Screens'
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -58,8 +64,18 @@ export default function App() {
     simulationRef.current?.resetRobot()
   }
 
+  const restart = () => {
+    simulationRef.current?.restartMatch()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+
+  const menu = () => {
+    simulationRef.current?.returnToMenu()
+  }
+
   const showStart = snapshot?.status === 'ready'
   const showPause = snapshot?.status === 'paused'
+  const showResults = snapshot?.status === 'finished'
 
   return (
     <div className="app">
@@ -75,6 +91,9 @@ export default function App() {
       {snapshot && showStart && <StartScreen snapshot={snapshot} onStart={start} />}
       {snapshot && showPause && (
         <PauseScreen onResume={resume} onReset={reset} />
+      )}
+      {snapshot && showResults && (
+        <ResultsScreen snapshot={snapshot} onRestart={restart} onMenu={menu} />
       )}
     </div>
   )

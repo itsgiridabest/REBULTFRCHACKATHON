@@ -149,6 +149,143 @@ body {
   color: var(--blue);
 }
 
+.score-team.target .target-value {
+  color: var(--yellow);
+  font-size: 24px;
+}
+
+.climb-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.climb-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.climb-fill {
+  height: 100%;
+  background: var(--yellow);
+  transition: width 0.1s linear;
+}
+
+.start-note {
+  margin-top: 16px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.results-card {
+  max-width: 720px;
+  text-align: center;
+}
+
+.results-card h2 {
+  margin: 0 0 22px;
+  font-size: 46px;
+  letter-spacing: -0.03em;
+}
+
+.result-scoreboard {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 20px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(140, 180, 205, 0.16);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.result-team {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.result-team span {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+
+.result-team strong {
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.result-team.red strong {
+  color: var(--red);
+}
+
+.result-team.blue strong {
+  color: var(--blue);
+}
+
+.result-team small {
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: #718694;
+}
+
+.result-vs {
+  font-size: 30px;
+  color: #4d5f6c;
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.result-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border: 1px solid rgba(140, 180, 205, 0.14);
+  border-radius: 10px;
+}
+
+.result-stats span {
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.result-stats strong {
+  font-family: ui-monospace, monospace;
+  font-size: 15px;
+}
+
+@media (max-width: 640px) {
+  .result-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .results-card h2 {
+    font-size: 34px;
+  }
+
+  .result-team strong {
+    font-size: 38px;
+  }
+}
+
 .clock-block {
   display: flex;
   flex-direction: column;

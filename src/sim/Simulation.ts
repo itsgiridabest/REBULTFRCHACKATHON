@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { REBUILT } from '../game/rebuilt'
+import { MatchController } from '../game/match'
+import type { FieldElement, GameDefinition } from '../game/types'
 import { getRobotSpec, DEFAULT_ROBOT_ID } from '../robots/specs'
 import { formatClock, formatHeading } from '../lib/format'
 import { CAMERA, PHYSICS } from './config'
@@ -8,8 +10,8 @@ import { buildField, type FieldBuild } from './field'
 import { createScene, type SceneBundle } from './scene'
 import { InputController } from './input'
 import { Robot } from './robot'
-import type { MatchPhase, MatchOutcome, SimCallbacks, Snapshot } from './types'
-import type { GameDefinition } from '../game/types'
+import { FuelManager } from './fuel'
+import type { MatchPhase, SimCallbacks, Snapshot } from './types'
 
 let rapierReady: Promise<void> | null = null
 async function ensureRapier(): Promise<void> {
@@ -17,28 +19,33 @@ async function ensureRapier(): Promise<void> {
   await rapierReady
 }
 
-const INITIAL_MESSAGE = 'Press W to drive. Q / E turn the robot.'
+const INITIAL_MESSAGE = 'Press W to drive. Collect FUEL and launch it into your HUB.'
 
 export class Simulation {
   private readonly sceneBundle: SceneBundle
   private readonly world: RAPIER.World
   private readonly field: FieldBuild
   private readonly input = new InputController()
+  private readonly robots: Robot[]
   private readonly player: Robot
+  private readonly match: MatchController
+  private readonly fuel: FuelManager
   private readonly callbacks: SimCallbacks
   private readonly game: GameDefinition
+  private readonly towers = new Map<string, FieldElement>()
 
   private status: Snapshot['status'] = 'ready'
   private raf = 0
   private lastTimeMs = 0
   private accumulator = 0
   private snapshotAccumulator = 0
-  private sessionTime = 0
   private cameraInitialized = false
   private disposed = false
   private fps = 60
   private fpsAccumulator = 0
   private fpsFrames = 0
+  private lastPhase: MatchPhase = 'none'
+  private readonly lastHubActive = { red: true, blue: true }
   private message: { text: string; tone: Snapshot['messageTone']; until: number } = {
     text: INITIAL_MESSAGE,
     tone: 'info',
@@ -52,16 +59,26 @@ export class Simulation {
     sceneBundle: SceneBundle,
     world: RAPIER.World,
     field: FieldBuild,
-    player: Robot,
+    robots: Robot[],
+    match: MatchController,
+    fuel: FuelManager,
     game: GameDefinition,
     callbacks: SimCallbacks,
   ) {
     this.sceneBundle = sceneBundle
     this.world = world
     this.field = field
-    this.player = player
+    this.robots = robots
+    this.player = robots[0]!
+    this.match = match
+    this.fuel = fuel
     this.game = game
     this.callbacks = callbacks
+    for (const element of game.elements) {
+      if (element.kind === 'tower' && element.team !== 'neutral') {
+        this.towers.set(element.team, element)
+      }
+    }
   }
 
   static async create(
@@ -77,13 +94,47 @@ export class Simulation {
     const field = buildField(world, sceneBundle.scene, game)
     const spec = getRobotSpec(robotId)
     const player = new Robot(world, sceneBundle.scene, spec, 'red', game.starts.red)
+    const match = new MatchController(game, false)
 
-    const simulation = new Simulation(sceneBundle, world, field, player, game, callbacks)
+    let simulation: Simulation | null = null
+    const fuel = new FuelManager(world, sceneBundle.scene, game, {
+      onScore: (team) => {
+        const points = match.scoreFuel(team)
+        if (points > 0) {
+          simulation?.notify(
+            `FUEL SCORED +${points} — ${team.toUpperCase()} ALLIANCE`,
+            'good',
+            2,
+          )
+        }
+        return points
+      },
+      onInactive: (team) => {
+        simulation?.notify(
+          `${team.toUpperCase()} HUB INACTIVE — FUEL NOT COUNTED`,
+          'warn',
+          2.4,
+        )
+      },
+    })
+
+    simulation = new Simulation(
+      sceneBundle,
+      world,
+      field,
+      [player],
+      match,
+      fuel,
+      game,
+      callbacks,
+    )
     simulation.attach(canvas)
     simulation.emit()
     callbacks.onReady()
     return simulation
   }
+
+  private resizeObserver: ResizeObserver | null = null
 
   private attach(canvas: HTMLCanvasElement): void {
     this.input.attach()
@@ -98,9 +149,12 @@ export class Simulation {
     this.lastTimeMs = performance.now()
     this.raf = requestAnimationFrame(this.frame)
     this.updateCamera(1, true)
-  }
 
-  private resizeObserver: ResizeObserver | null = null
+    // Development-only handle used by the browser smoke tests.
+    if (import.meta.env.DEV) {
+      ;(window as unknown as { __FRC_SIM__?: Simulation }).__FRC_SIM__ = this
+    }
+  }
 
   private readonly onVisibilityChange = () => {
     if (document.hidden && this.status === 'running') this.pause()
@@ -119,17 +173,14 @@ export class Simulation {
       this.accumulator += delta
       let steps = 0
       while (this.accumulator >= PHYSICS.fixedStepS && steps < PHYSICS.maxSubSteps) {
-        this.player.setCommand(this.input.command())
-        this.player.step(PHYSICS.fixedStepS)
-        this.world.step()
+        this.stepFixed(PHYSICS.fixedStepS)
         this.accumulator -= PHYSICS.fixedStepS
         steps += 1
-        this.sessionTime += PHYSICS.fixedStepS
       }
       if (steps === PHYSICS.maxSubSteps) this.accumulator = 0
     }
 
-    this.player.syncMesh()
+    for (const robot of this.robots) robot.syncMesh()
     this.updateCamera(delta)
     this.sceneBundle.renderer.render(this.sceneBundle.scene, this.sceneBundle.camera)
 
@@ -145,6 +196,103 @@ export class Simulation {
     if (this.snapshotAccumulator >= 0.1) {
       this.snapshotAccumulator = 0
       this.emit()
+    }
+  }
+
+  private stepFixed(dt: number): void {
+    if (this.input.isDown('KeyF')) this.fuel.tryLaunch(this.player)
+
+    for (const robot of this.robots) {
+      if (robot === this.player) robot.setCommand(this.input.command())
+      robot.step(dt)
+    }
+
+    this.world.step()
+    this.fuel.update(dt, this.robots)
+    this.updateClimb(dt)
+    this.match.update(dt)
+    this.handlePhaseChange()
+    this.syncHubLights()
+
+    if (this.match.complete && this.status === 'running') {
+      this.status = 'finished'
+      this.player.setCommand({ forward: 0, strafe: 0, omega: 0 })
+      this.notify(
+        `MATCH COMPLETE — RED ${this.match.scores.red} : ${this.match.scores.blue} BLUE`,
+        'good',
+        4,
+      )
+    }
+  }
+
+  private syncHubLights(force = false): void {
+    for (const team of ['red', 'blue'] as const) {
+      const active = this.match.activeHub[team]
+      if (force || active !== this.lastHubActive[team]) {
+        this.lastHubActive[team] = active
+        this.field.setHubActive(team, active)
+      }
+    }
+  }
+
+  private handlePhaseChange(): void {
+    if (this.match.phase === this.lastPhase) return
+    this.lastPhase = this.match.phase
+    const hub = this.match.activeHub
+    switch (this.match.phase) {
+      case 'transition':
+        this.notify('AUTO COMPLETE — both HUBs active for the transition shift.', 'info', 3)
+        break
+      case 'shift1':
+      case 'shift2':
+      case 'shift3':
+      case 'shift4': {
+        const active = hub.red ? 'RED' : 'BLUE'
+        this.notify(`${this.match.phaseLabel()} — ${active} HUB ACTIVE`, 'info', 2.6)
+        break
+      }
+      case 'endgame':
+        this.notify(
+          'END GAME — both HUBs active. Hold in your TOWER zone to climb!',
+          'warn',
+          4,
+        )
+        break
+      default:
+        break
+    }
+  }
+
+  private updateClimb(dt: number): void {
+    const hold = this.game.tower.climbHoldS
+    for (const robot of this.robots) {
+      const tower = this.towers.get(robot.team)
+      if (!tower || !this.match.canClimb(robot.team)) {
+        robot.climbProgress = Math.max(0, robot.climbProgress - dt * 2)
+        continue
+      }
+      const pose = robot.getPose()
+      const towardField = tower.x < 0 ? 1 : -1
+      const zoneCenterX = tower.x + towardField * (this.game.tower.zoneDepthM / 2 + 0.1)
+      const insideX = Math.abs(pose.x - zoneCenterX) < this.game.tower.zoneDepthM / 2 + 0.35
+      const insideZ = Math.abs(pose.z - tower.z) < 0.85
+      if (insideX && insideZ && pose.speedMs < 0.45) {
+        robot.climbProgress = Math.min(hold, robot.climbProgress + dt)
+      } else {
+        robot.climbProgress = Math.max(0, robot.climbProgress - dt * 2)
+      }
+
+      if (robot.climbProgress >= hold - 1e-6) {
+        const points = this.match.awardClimb(robot.team)
+        robot.climbProgress = 0
+        if (points > 0) {
+          this.notify(
+            `${robot.team.toUpperCase()} TOWER CLIMB +${points}`,
+            'good',
+            3,
+          )
+        }
+      }
     }
   }
 
@@ -187,10 +335,33 @@ export class Simulation {
 
   start(): void {
     if (this.disposed) return
+    for (const robot of this.robots) this.fuel.releaseHeld(robot)
+    this.fuel.reset()
+    for (const robot of this.robots) robot.reset(this.game.starts[robot.team])
+    this.match.start()
+    this.lastPhase = 'auto'
     this.status = 'running'
-    this.sessionTime = 0
-    this.resetRobot(false)
-    this.notify('Field live — drive the robot.', 'good')
+    this.syncHubLights(true)
+    this.updateCamera(1, true)
+    this.notify('AUTO PERIOD — collect FUEL and score in your HUB.', 'good', 3)
+    this.emit()
+  }
+
+  restartMatch(): void {
+    this.start()
+  }
+
+  returnToMenu(): void {
+    for (const robot of this.robots) {
+      this.fuel.releaseHeld(robot)
+      robot.reset(this.game.starts[robot.team])
+    }
+    this.fuel.reset()
+    this.match.reset()
+    this.lastPhase = 'none'
+    this.status = 'ready'
+    this.syncHubLights(true)
+    this.updateCamera(1, true)
     this.emit()
   }
 
@@ -207,6 +378,8 @@ export class Simulation {
   }
 
   resetRobot(withMessage = true): void {
+    if (this.status === 'finished') return
+    this.fuel.releaseHeld(this.player)
     this.player.reset(this.game.starts.red)
     this.updateCamera(1, true)
     if (withMessage) this.notify('Robot reset to the red starting line.')
@@ -234,20 +407,13 @@ export class Simulation {
     this.emit()
   }
 
-  private phaseLabel(): string {
-    if (this.status === 'ready') return 'PRE-MATCH'
-    if (this.status === 'paused') return 'PAUSED'
-    if (this.status === 'finished') return 'MATCH COMPLETE'
-    return 'FREE PRACTICE'
-  }
-
   private emit(): void {
     if (this.disposed) return
     if (this.message.until !== 0 && performance.now() > this.message.until) {
       this.message = { text: '', tone: 'info', until: 0 }
     }
     const pose = this.player.getPose()
-    const hubActive = { red: true, blue: true }
+    const match = this.match
     const snapshot: Snapshot = {
       status: this.status,
       estop: this.player.estop,
@@ -257,28 +423,33 @@ export class Simulation {
       z: pose.z,
       robotName: this.player.spec.name,
       robotId: this.player.spec.id,
-      team: 'red',
-      timeLabel: formatClock(this.sessionTime),
-      phase: 'none' as MatchPhase,
-      phaseLabel: this.phaseLabel(),
-      redScore: 0,
-      blueScore: 0,
-      redFuel: 0,
-      blueFuel: 0,
+      team: this.player.team,
+      timeLabel: formatClock(match.timeRemaining),
+      phase: match.phase,
+      phaseLabel: match.phaseLabel(),
+      redScore: match.scores.red,
+      blueScore: match.scores.blue,
+      redFuel: match.fuelCounts.red,
+      blueFuel: match.fuelCounts.blue,
       held: this.player.heldFuel,
       capacity: this.game.piece.capacity,
-      hubActive,
-      modeLabel: 'FREE PRACTICE',
+      hubActive: { ...match.activeHub },
+      modeLabel: match.isStarted ? 'MATCH' : 'PRE-MATCH',
       message: this.message.text,
       messageTone: this.message.tone,
-      outcome: 'in-progress' as MatchOutcome,
+      outcome: match.outcome,
       aiCount: 0,
-      climbProgress: this.player.climbProgress,
+      climbProgress:
+        this.game.tower.climbHoldS > 0
+          ? Math.min(1, this.player.climbProgress / this.game.tower.climbHoldS)
+          : 0,
       fps: this.fps,
       gameName: this.game.name,
       game: this.game,
       scoreLimit: this.game.parScore,
-      autoFuel: { red: 0, blue: 0 },
+      autoFuel: { ...match.autoFuel },
+      towerPoints: { ...match.towerPoints },
+      opponentPresent: match.hasOpponent,
     }
     this.callbacks.onSnapshot(snapshot)
   }
@@ -289,6 +460,14 @@ export class Simulation {
 
   getPlayer() {
     return this.player
+  }
+
+  getRobots() {
+    return this.robots
+  }
+
+  getMatch() {
+    return this.match
   }
 
   getStatus() {
@@ -302,9 +481,14 @@ export class Simulation {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver?.disconnect()
     this.input.detach()
-    this.player.dispose(this.world)
+    this.fuel.dispose()
+    for (const robot of this.robots) robot.dispose(this.world)
     this.field.dispose()
     this.sceneBundle.dispose()
     this.world.free()
+    if (import.meta.env.DEV) {
+      const globalWindow = window as unknown as { __FRC_SIM__?: Simulation }
+      if (globalWindow.__FRC_SIM__ === this) delete globalWindow.__FRC_SIM__
+    }
   }
 }
