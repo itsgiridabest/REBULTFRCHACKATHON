@@ -12,11 +12,31 @@ import { InputController } from './input'
 import { Robot } from './robot'
 import { FuelManager } from './fuel'
 import { AiController, AI_TUNING, type AiDifficulty, type AiWorld } from './ai'
-import type { MatchPhase, SimCallbacks, Snapshot } from './types'
+import { loadStats, recordMatch } from '../lib/stats'
+import {
+  MODE_INFO,
+  type GameMode,
+  type MatchPhase,
+  type MatchStatsView,
+  type SimCallbacks,
+  type Snapshot,
+} from './types'
 
 interface AiUnit {
   robot: Robot
   brain: AiController
+}
+
+export interface SimulationOptions {
+  robotId?: string
+  mode?: GameMode
+  difficulty?: AiDifficulty
+}
+
+const START_MESSAGE: Record<GameMode, string> = {
+  practice: 'PRACTICE — free run. Press F to launch FUEL into your HUB.',
+  challenge: 'CHALLENGE — score 30 points before the buzzer.',
+  match: 'AUTO PERIOD — collect FUEL and score in your HUB.',
 }
 
 let rapierReady: Promise<void> | null = null
@@ -41,6 +61,9 @@ export class Simulation {
   private readonly aiUnits: AiUnit[]
   private readonly aiWorld: AiWorld
   private readonly towers = new Map<string, FieldElement>()
+  private readonly mode: GameMode
+  private stats: MatchStatsView
+  private recorded = false
   private difficulty: AiDifficulty = 'normal'
 
   private status: Snapshot['status'] = 'ready'
@@ -73,6 +96,8 @@ export class Simulation {
     match: MatchController,
     fuel: FuelManager,
     game: GameDefinition,
+    mode: GameMode,
+    difficulty: AiDifficulty,
     callbacks: SimCallbacks,
   ) {
     this.sceneBundle = sceneBundle
@@ -84,6 +109,9 @@ export class Simulation {
     this.match = match
     this.fuel = fuel
     this.game = game
+    this.mode = mode
+    this.difficulty = difficulty
+    this.stats = loadStats()
     this.callbacks = callbacks
     this.aiWorld = { game, match, fuel, robots }
     for (const element of game.elements) {
@@ -96,7 +124,7 @@ export class Simulation {
   static async create(
     canvas: HTMLCanvasElement,
     callbacks: SimCallbacks,
-    robotId: string = DEFAULT_ROBOT_ID,
+    options: SimulationOptions = {},
   ): Promise<Simulation> {
     await ensureRapier()
     const sceneBundle = createScene(canvas)
@@ -104,11 +132,19 @@ export class Simulation {
     world.timestep = PHYSICS.fixedStepS
     const game = REBUILT
     const field = buildField(world, sceneBundle.scene, game)
-    const spec = getRobotSpec(robotId)
+    const mode = options.mode ?? 'match'
+    const difficulty = options.difficulty ?? 'normal'
+    const spec = getRobotSpec(options.robotId ?? DEFAULT_ROBOT_ID)
     const player = new Robot(world, sceneBundle.scene, spec, 'red', game.starts.red)
-    const aiRobot = new Robot(world, sceneBundle.scene, AI_ROBOT_SPEC, 'blue', game.starts.blue)
-    const aiBrain = new AiController(aiRobot, game, 'normal')
-    const match = new MatchController(game, true)
+    const hasOpponent = MODE_INFO[mode].needsOpponent
+    const aiRobot = hasOpponent
+      ? new Robot(world, sceneBundle.scene, AI_ROBOT_SPEC, 'blue', game.starts.blue)
+      : null
+    const aiUnits: AiUnit[] = aiRobot
+      ? [{ robot: aiRobot, brain: new AiController(aiRobot, game, difficulty) }]
+      : []
+    const robots = aiRobot ? [player, aiRobot] : [player]
+    const match = new MatchController(game, hasOpponent)
 
     let simulation: Simulation | null = null
     const fuel = new FuelManager(world, sceneBundle.scene, game, {
@@ -136,11 +172,13 @@ export class Simulation {
       sceneBundle,
       world,
       field,
-      [player, aiRobot],
-      [{ robot: aiRobot, brain: aiBrain }],
+      robots,
+      aiUnits,
       match,
       fuel,
       game,
+      mode,
+      difficulty,
       callbacks,
     )
     simulation.attach(canvas)
@@ -240,11 +278,7 @@ export class Simulation {
     if (this.match.complete && this.status === 'running') {
       this.status = 'finished'
       this.player.setCommand({ forward: 0, strafe: 0, omega: 0 })
-      this.notify(
-        `MATCH COMPLETE — RED ${this.match.scores.red} : ${this.match.scores.blue} BLUE`,
-        'good',
-        4,
-      )
+      this.recordResult()
     }
   }
 
@@ -356,8 +390,43 @@ export class Simulation {
     camera.lookAt(this.lookAt)
   }
 
+  private recordResult(): void {
+    if (this.recorded) return
+    this.recorded = true
+    const score = this.match.scores.red
+    this.stats = recordMatch({
+      mode: this.mode,
+      score,
+      opponentScore: this.match.scores.blue,
+      outcome: this.match.outcome,
+    })
+
+    if (this.mode === 'match') {
+      this.notify(
+        `MATCH COMPLETE — RED ${this.match.scores.red} : ${this.match.scores.blue} BLUE`,
+        'good',
+        4,
+      )
+      return
+    }
+    if (this.mode === 'challenge') {
+      const target = MODE_INFO.challenge.targetScore ?? 0
+      const met = score >= target
+      this.notify(
+        met
+          ? `CHALLENGE COMPLETE — ${score} PTS, TARGET ${target} BEATEN`
+          : `TIME UP — ${score} PTS, TARGET ${target} MISSED`,
+        met ? 'good' : 'warn',
+        4,
+      )
+      return
+    }
+    this.notify(`PRACTICE COMPLETE — ${score} POINTS`, 'info', 4)
+  }
+
   start(): void {
     if (this.disposed) return
+    this.recorded = false
     for (const robot of this.robots) this.fuel.releaseHeld(robot)
     this.fuel.reset()
     for (const robot of this.robots) robot.reset(this.game.starts[robot.team])
@@ -367,7 +436,7 @@ export class Simulation {
     this.status = 'running'
     this.syncHubLights(true)
     this.updateCamera(1, true)
-    this.notify('AUTO PERIOD — collect FUEL and score in your HUB.', 'good', 3)
+    this.notify(START_MESSAGE[this.mode], this.mode === 'match' ? 'good' : 'info', 3)
     this.emit()
   }
 
@@ -463,9 +532,10 @@ export class Simulation {
       redFuel: match.fuelCounts.red,
       blueFuel: match.fuelCounts.blue,
       held: this.player.heldFuel,
-      capacity: this.game.piece.capacity,
+      capacity: this.player.spec.fuelCapacity,
       hubActive: { ...match.activeHub },
-      modeLabel: match.isStarted ? 'MATCH' : 'PRE-MATCH',
+      mode: this.mode,
+      modeLabel: MODE_INFO[this.mode].label,
       message: this.message.text,
       messageTone: this.message.tone,
       outcome: match.outcome,
@@ -478,10 +548,11 @@ export class Simulation {
       fps: this.fps,
       gameName: this.game.name,
       game: this.game,
-      scoreLimit: this.game.parScore,
+      scoreLimit: MODE_INFO[this.mode].targetScore ?? 0,
       autoFuel: { ...match.autoFuel },
       towerPoints: { ...match.towerPoints },
       opponentPresent: match.hasOpponent,
+      stats: { ...this.stats },
     }
     this.callbacks.onSnapshot(snapshot)
   }

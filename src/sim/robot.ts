@@ -72,6 +72,10 @@ export class Robot {
     scene.add(this.mesh.group)
   }
 
+  get fuelCapacity(): number {
+    return this.spec.fuelCapacity
+  }
+
   setCommand(command: DriveCommand): void {
     this.command = command
   }

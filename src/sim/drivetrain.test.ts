@@ -17,8 +17,13 @@ function createArena() {
   return { world, ground }
 }
 
-function createRobotBody(world: RAPIER.World, x = 0, z = 0) {
-  const volume = spec.lengthM * spec.widthM * 0.32
+function createRobotBody(
+  world: RAPIER.World,
+  x = 0,
+  z = 0,
+  robotSpec = spec,
+) {
+  const volume = robotSpec.lengthM * robotSpec.widthM * 0.32
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(x, 0.16, z)
@@ -28,8 +33,8 @@ function createRobotBody(world: RAPIER.World, x = 0, z = 0) {
   )
   body.setEnabledRotations(false, true, false, true)
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(spec.widthM / 2, 0.16, spec.lengthM / 2)
-      .setDensity(spec.massKg / volume)
+    RAPIER.ColliderDesc.cuboid(robotSpec.widthM / 2, 0.16, robotSpec.lengthM / 2)
+      .setDensity(robotSpec.massKg / volume)
       .setFriction(0)
       .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
       .setRestitution(0.05),
@@ -100,6 +105,22 @@ describe('Drivetrain', () => {
     }
     expect(body.translation().x).toBeGreaterThan(1.5)
     expect(Math.abs(body.translation().z)).toBeLessThan(0.2)
+  })
+
+  it('ignores strafe input on a tank drivetrain', () => {
+    const tankSpec = getRobotSpec('bulwark-tank')
+    const { world } = createArena()
+    const body = createRobotBody(world, 0, 0, tankSpec)
+    const drivetrain = new Drivetrain(body, tankSpec)
+    for (let i = 0; i < 90; i += 1) {
+      drivetrain.apply({ forward: 0.5, strafe: 1, omega: 0 }, DT)
+      world.step()
+    }
+    const position = body.translation()
+    expect(Math.abs(position.x)).toBeLessThan(0.2)
+    expect(position.z).toBeGreaterThan(1)
+    expect(tankSpec.maxSpeedMs).toBeLessThan(spec.maxSpeedMs)
+    expect(tankSpec.fuelCapacity).toBeGreaterThan(spec.fuelCapacity)
   })
 
   it('respects the angular speed limit', () => {

@@ -29,6 +29,8 @@ export interface RobotSpec {
   widthM: number
   heightM: number
   massKg: number
+  /** FUEL pieces this robot can hold at once. */
+  fuelCapacity: number
   chassisColor: number
   accentColor: number
   /** Optional licensed GLB model, loaded lazily. Never shipped by default. */
@@ -36,6 +38,42 @@ export interface RobotSpec {
 }
 
 export type SimStatus = 'loading' | 'ready' | 'running' | 'paused' | 'finished'
+
+export type GameMode = 'practice' | 'challenge' | 'match'
+
+export interface ModeInfo {
+  id: GameMode
+  label: string
+  blurb: string
+  needsOpponent: boolean
+  targetScore: number | null
+}
+
+export const GAME_MODES: GameMode[] = ['practice', 'challenge', 'match']
+
+export const MODE_INFO: Record<GameMode, ModeInfo> = {
+  practice: {
+    id: 'practice',
+    label: 'PRACTICE',
+    blurb: 'No opponent, no target. Learn the field and dial in your shots.',
+    needsOpponent: false,
+    targetScore: null,
+  },
+  challenge: {
+    id: 'challenge',
+    label: 'CHALLENGE',
+    blurb: 'Solo timed run. Hit the score target before the buzzer.',
+    needsOpponent: false,
+    targetScore: 30,
+  },
+  match: {
+    id: 'match',
+    label: 'AI MATCH',
+    blurb: 'Full 1v1 against Blue Vector. Highest score wins.',
+    needsOpponent: true,
+    targetScore: null,
+  },
+}
 
 export type MatchPhase =
   | 'none'
@@ -75,6 +113,7 @@ export interface Snapshot {
   held: number
   capacity: number
   hubActive: HubState
+  mode: GameMode
   modeLabel: string
   message: string
   messageTone: 'info' | 'good' | 'warn'

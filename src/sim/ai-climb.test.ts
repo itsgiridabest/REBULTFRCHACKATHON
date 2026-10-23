@@ -7,6 +7,7 @@ import type { RobotPose } from './robot'
 
 class FakeRobot implements AiRobotLike {
   readonly team: TeamId = 'blue'
+  readonly fuelCapacity = 8
   heldFuel = 0
   pose: RobotPose = { x: 0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
   command: DriveCommand = { forward: 0, strafe: 0, omega: 0 }
@@ -23,7 +24,7 @@ class FakeRobot implements AiRobotLike {
 describe('AiController hub awareness', () => {
   it('holds FUEL instead of shooting at an inactive hub', () => {
     const robot = new FakeRobot()
-    robot.heldFuel = REBUILT.piece.capacity
+    robot.heldFuel = robot.fuelCapacity
     const match = new MatchController(REBUILT, true)
     match.start()
     match.phase = 'shift1'

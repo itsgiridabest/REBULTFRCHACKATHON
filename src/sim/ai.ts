@@ -15,6 +15,7 @@ export type AiState =
 
 export interface AiRobotLike {
   readonly team: TeamId
+  readonly fuelCapacity: number
   heldFuel: number
   getPose(): RobotPose
   setCommand(command: DriveCommand): void
@@ -230,7 +231,7 @@ export class AiController {
 
     // Do not dump FUEL into an inactive HUB: keep collecting and wait it out.
     if (!match.activeHub[this.robot.team]) {
-      if (this.robot.heldFuel < world.game.piece.capacity) {
+      if (this.robot.heldFuel < this.robot.fuelCapacity) {
         const piece = world.fuel.nearestPiece(pose.x, pose.z, this.tuning.searchRadiusM)
         if (piece) {
           if (this.state !== 'collect') this.enterState('collect')
@@ -247,7 +248,7 @@ export class AiController {
 
     if (this.state === 'score' && this.robot.heldFuel > 0) return
 
-    if (this.robot.heldFuel >= world.game.piece.capacity) {
+    if (this.robot.heldFuel >= this.robot.fuelCapacity) {
       this.enterState('score')
       return
     }

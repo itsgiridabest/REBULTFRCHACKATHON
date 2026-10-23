@@ -40,7 +40,7 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
           <div className="opponent-line">
             {snapshot.aiCount > 0
               ? `VS ${snapshot.aiCount} AI · ${snapshot.difficulty}`
-              : 'SOLO RUN'}
+              : `${snapshot.modeLabel} · SOLO`}
           </div>
         </div>
 
@@ -64,12 +64,12 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
               </span>
               <span className="score-label">BLUE</span>
             </div>
-          ) : (
+          ) : snapshot.mode === 'challenge' ? (
             <div className="score-team target">
               <span className="score-label">TARGET</span>
               <span className="score-value target-value">{snapshot.scoreLimit}</span>
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="status-block">

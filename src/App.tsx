@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Simulation } from './sim/Simulation'
-import type { Snapshot } from './sim/types'
+import type { GameMode, Snapshot } from './sim/types'
 import type { AiDifficulty } from './sim/ai'
+import { DEFAULT_ROBOT_ID } from './robots/specs'
 import { Hud } from './ui/Hud'
 import {
   ErrorScreen,
@@ -16,22 +17,31 @@ export default function App() {
   const simulationRef = useRef<Simulation | null>(null)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [robotId, setRobotId] = useState(DEFAULT_ROBOT_ID)
+  const [mode, setMode] = useState<GameMode>('match')
   const [difficulty, setDifficulty] = useState<AiDifficulty>('normal')
+  const difficultyRef = useRef(difficulty)
+  difficultyRef.current = difficulty
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     let cancelled = false
     let simulation: Simulation | null = null
+    setError(null)
 
-    Simulation.create(canvas, {
-      onSnapshot: (next) => {
-        if (!cancelled) setSnapshot(next)
+    Simulation.create(
+      canvas,
+      {
+        onSnapshot: (next) => {
+          if (!cancelled) setSnapshot(next)
+        },
+        onReady: () => {
+          /* snapshots drive the UI */
+        },
       },
-      onReady: () => {
-        /* snapshots drive the UI */
-      },
-    })
+      { robotId, mode, difficulty: difficultyRef.current },
+    )
       .then((created) => {
         if (cancelled) {
           created.dispose()
@@ -50,7 +60,7 @@ export default function App() {
       simulationRef.current = null
       simulation?.dispose()
     }
-  }, [])
+  }, [robotId, mode])
 
   const start = () => {
     simulationRef.current?.start()
@@ -75,8 +85,19 @@ export default function App() {
     simulationRef.current?.returnToMenu()
   }
 
+  const changeRobot = (next: string) => {
+    if (next === robotId) return
+    setRobotId(next)
+  }
+
+  const changeMode = (next: GameMode) => {
+    if (next === mode) return
+    setMode(next)
+  }
+
   const changeDifficulty = (next: AiDifficulty) => {
     setDifficulty(next)
+    difficultyRef.current = next
     simulationRef.current?.setDifficulty(next)
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
@@ -90,9 +111,7 @@ export default function App() {
       <canvas ref={canvasRef} className="scene-canvas" aria-label="FRC simulation field" />
       <div className="vignette" aria-hidden="true" />
 
-      {snapshot && (
-        <Hud snapshot={snapshot} />
-      )}
+      {snapshot && <Hud snapshot={snapshot} />}
 
       {!snapshot && !error && <LoadingScreen />}
       {error && <ErrorScreen message={error} />}
@@ -100,13 +119,15 @@ export default function App() {
         <StartScreen
           snapshot={snapshot}
           onStart={start}
+          mode={mode}
+          onMode={changeMode}
+          robotId={robotId}
+          onRobot={changeRobot}
           difficulty={difficulty}
           onDifficulty={changeDifficulty}
         />
       )}
-      {snapshot && showPause && (
-        <PauseScreen onResume={resume} onReset={reset} />
-      )}
+      {snapshot && showPause && <PauseScreen onResume={resume} onReset={reset} />}
       {snapshot && showResults && (
         <ResultsScreen snapshot={snapshot} onRestart={restart} onMenu={menu} />
       )}

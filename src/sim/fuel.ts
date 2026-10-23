@@ -170,7 +170,7 @@ export class FuelManager {
       if (ball.mode === 'field') {
         for (const robot of robots) {
           if (robot.estop) continue
-          if (robot.heldFuel >= this.game.piece.capacity) continue
+          if (robot.heldFuel >= robot.spec.fuelCapacity) continue
           const pose = robot.getPose()
           const dx = position.x - pose.x
           const dz = position.z - pose.z

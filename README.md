@@ -1,14 +1,15 @@
 # REBUILT FIELD
 
 A browser-based single-player robotics simulator inspired by the **2026 FIRST Robotics
-Competition game, REBUILT presented by Haas**. Drive a swerve robot around a browser-scale
-REBUILT field, collect FUEL, score in the HUB, and finish a full match.
+Competition game, REBUILT presented by Haas**. Drive a swerve or tank robot around a
+browser-scale REBUILT field, collect FUEL, score in the HUB, and finish a full match against
+the clock or an AI opponent.
 
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.3 — autonomous AI opponents.** Robot selection, practice modes and
-multiplayer come later (see [Roadmap](#roadmap)).
+**Current milestone: v0.5 — robot selection, practice and challenge modes.** Multiplayer is
+not implemented; see [Roadmap](#roadmap).
 
 ## Stack
 
@@ -45,12 +46,38 @@ npm run lint       # ESLint
 npm test           # Vitest (Node; Rapier WASM runs headless)
 ```
 
+## Modes
+
+| Mode | Opponent | Target | Purpose |
+| --- | --- | --- | --- |
+| PRACTICE | None | None | Free run of the full 2:40 lifecycle. Learn the field, intake and shot arcs. |
+| CHALLENGE | None | 30 points | Solo scoring run. Beat the target before the buzzer. |
+| AI MATCH | Blue Vector (AI) | Highest score wins | Full 1v1 with active/inactive HUB shifts and end-game climbs. |
+
+The mode, robot and AI difficulty are chosen on the start screen. Changing the mode or robot
+rebuilds the simulation once (the field and all 72 FUEL return to their start state); the AI
+difficulty can be changed between matches. Local statistics (matches, wins, losses, ties, best
+score, best challenge score) are stored in `localStorage` in this browser only.
+
+## Robots
+
+All three are original placeholder configurations, not reproductions of any team's robot.
+
+| Robot | Drive | Top speed | Accel | Mass | Hopper | Trade-off |
+| --- | --- | --- | --- | --- | --- | --- |
+| Vector | Swerve | 4.6 m/s | 7.0 m/s² | 60 kg | 8 FUEL | Balanced; the AI also uses these limits. |
+| Bulwark | Tank | 3.9 m/s | 5.4 m/s² | 92 kg | 10 FUEL | No strafing, slow to turn, hard to push, big hopper. |
+| Sparrow | Swerve | 5.4 m/s | 9.0 m/s² | 46 kg | 5 FUEL | Fastest and most agile, small hopper, easily pushed. |
+
+Tank drive ignores strafe input (A / D do nothing); Q / E still rotate the chassis. Mass is a
+real Rapier body property, so a heavy Bulwark genuinely wins shoving matches against a Sparrow.
+
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | W / S | Drive forward / reverse |
-| A / D | Strafe left / right (swerve) |
+| A / D | Strafe left / right (swerve only) |
 | Q / E | Rotate counter-clockwise / clockwise |
 | F | Launch held FUEL (hold to keep firing) |
 | R | Reset robot to the red starting line |
@@ -58,9 +85,9 @@ npm test           # Vitest (Node; Rapier WASM runs headless)
 | Esc | Pause / resume |
 | G | Toggle the 1 m development grid |
 
-The HUD shows the match clock, period (AUTO / TRANSITION / SHIFT 1–4 / END GAME), scores,
+The HUD shows the mode, match clock, period (AUTO / TRANSITION / SHIFT 1–4 / END GAME), scores,
 active/inactive HUB lights, FUEL held, FUEL scored, speed, heading, position, climb progress,
-robot selection, FPS and simulation status.
+robot, AI difficulty, FPS and simulation status.
 
 ## The game (REBUILT 2026, simplified)
 
@@ -77,7 +104,7 @@ simplified approximation and is **not competition-accurate**.
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
 | HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB | §6.5.3 |
 | TOWER scoring | 15 AUTO L1; 10/20/30 TELEOP L1/L2/L3 | §6.5.3 |
-| Solo target | 30 points (practice benchmark, not an official rule) | — |
+| Challenge target | 30 points (simulator benchmark, not an official rule) | — |
 
 Implemented lifecycle:
 
@@ -94,8 +121,8 @@ Simplifications:
 - 72 FUEL pieces instead of the ~504 staged at a real event; scored pieces are recycled into
   the neutral zone instead of being re-fed by human players.
 - The player may drive during AUTO (real rules prohibit driver input during AUTO).
-- FUEL intake is automatic on contact; capacity is capped at 8 (real REBUILT allows control
-  of any number of pieces). Held pieces are visible in the hopper.
+- FUEL intake is automatic on contact; capacity depends on the selected robot (5–10). Held
+  pieces are visible in the hopper.
 - Firing uses a **shot solution**: if the robot is facing its own HUB within 8.5 m, the launch
   velocity is computed as a ballistic arc into the top opening. Otherwise it fires straight
   ahead with a fixed arc. The FUEL remains a real physics body that can hit the rim, robots
@@ -105,8 +132,8 @@ Simplifications:
 
 ## AI opponent
 
-Blue Vector is a deterministic, rule-based bot driving the same physics robot as the player. It
-never writes positions or velocities; every decision ends in a drivetrain command.
+Blue Vector is a deterministic, rule-based bot driving the same balanced Vector robot as the
+player. It never writes positions or velocities; every decision ends in a drivetrain command.
 
 - **Sense → decide → drive.** High-level decisions run at 2–8 Hz depending on difficulty;
   steering is recomputed every 1/60 s fixed step. All tuning lives in `AI_TUNING`.
@@ -127,14 +154,14 @@ never writes positions or velocities; every decision ends in a drivetrain comman
 | NORMAL | 0.25 s | 82 % | 0.19 rad | 0.60 s | 19 s |
 | HARD | 0.12 s | 100 % | 0.10 rad | 0.25 s | 23 s |
 
-The difficulty is picked on the start screen and can be changed between matches. The same
-controller drives every AI unit, so adding alliance partners is a data change.
+The difficulty is picked on the start screen for AI matches. The same controller drives every
+AI unit, so adding alliance partners is a data change.
 
 ## Architecture
 
 ```
 src/
-  App.tsx                 React shell + simulation lifecycle
+  App.tsx                 React shell, mode/robot selection, simulation lifecycle
   ui/                     HUD, start/pause/results screens (React, 10 Hz snapshots)
   sim/
     Simulation.ts         Fixed-step loop, match integration, camera, snapshot bus
@@ -151,8 +178,10 @@ src/
     match.ts              Match lifecycle, clock, HUB shifts, scoring, outcome
     types.ts              Season-agnostic game definition schema
     rebuilt.ts            REBUILT 2026 data (field, pieces, timing, scoring)
-  robots/specs.ts         Robot configurations, separate from physics and rendering
-  lib/format.ts           Clock/heading/speed formatting
+  robots/specs.ts         Three robot configurations plus the AI spec
+  lib/
+    format.ts             Clock/heading/speed formatting
+    stats.ts              Local career statistics (localStorage, guarded)
 ```
 
 Key design decisions:
@@ -169,16 +198,19 @@ Key design decisions:
   in `GameDefinition`; the lifecycle controller reads them rather than hardcoding REBUILT.
 - **React never runs per frame.** Snapshots are published at 10 Hz; rendering happens outside
   React. FUEL meshes use one shared geometry and material.
-- **Bounded simulation.** One player, one AI, 72 FUEL and sleeping ball bodies. AI decisions
-  are rate-limited per difficulty and steering allocates nothing per step.
+- **Selection rebuilds once.** Robot and mode changes recreate the world from the same seed,
+  which keeps match state unambiguous and costs one load on the start screen.
+- **Bounded simulation.** One player, at most one AI, 72 FUEL and sleeping ball bodies. AI
+  decisions are rate-limited per difficulty and steering allocates nothing per step.
 
 ## Deployment
 
 The app is a static Vite build, deployable on Vercel with no functions:
 
 1. Import the repository into Vercel.
-2. Framework preset: Vite. Build command: `npm run build`. Output: `dist`.
-3. Deploy.
+2. Framework preset: Vite. Build command: `npm run build`. Output: `dist`. Root directory: the
+   repository root.
+3. Deploy. Pushes to `main` trigger a new production deployment.
 
 `vercel.json` pins the build and SPA routing. No environment variables are required.
 
@@ -186,7 +218,7 @@ The app is a static Vite build, deployable on Vercel with no functions:
 
 All robot and field geometry is **original placeholder geometry** created for this project.
 No CAD, textures, logos, team names, or other assets from FRC teams are included. Team 2910
-("Jack in the Bot") and Team 254 ("The Cheesy Poofs") are not affiliated with this project;
+("Jack in the Bot") and Team 254 (The Cheesy Poofs) are not affiliated with this project;
 their robots are not reproduced here.
 
 Third-party software licenses:
@@ -199,40 +231,48 @@ Third-party software licenses:
 Any future robot model must have a verified license and attribution before inclusion. When no
 suitable licensed model exists, the simulator keeps an original placeholder and labels it.
 
-## Testing performed (v0.3)
+## Testing performed (v0.5)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **25 tests passed**:
+- `npm test` — **26 tests passed**:
   - formatting helpers,
-  - Rapier drivetrain acceleration, top speed, braking, strafe, yaw limit and wall collision,
+  - Rapier drivetrain acceleration, top speed, braking, strafe, yaw limit, wall collision and
+    tank no-strafe behaviour,
   - match phases, HUB alternation, inactive-hub scoring, tower awards and win/loss/tie,
   - FUEL intake, ballistic hub scoring and inactive-hub recycling using the real field colliders,
   - AI collection/scoring states, stuck recovery, end-game climb decision, difficulty switching
     and refusal to shoot at an inactive HUB.
 - `npm run build` — passed.
-- Headless Chromium smoke check (Playwright, software WebGL): no console/page errors, match
-  starts, the clock counts down, FUEL is collected, FUEL launches score in the HUB, the AI
-  opponent is present and scores, the pause overlay works, the results screen appears after the
-  match ends with a win/loss headline, and Play Again resets the clock and score.
+- Headless Chromium smoke check (Playwright, software WebGL), no console or page errors:
+  - each robot selection updates the HUD (Sparrow 5, Bulwark 10, Vector 8 FUEL) and the tank
+    label,
+  - practice hides the difficulty selector and the blue scoreboard; the run ends with
+    PRACTICE COMPLETE,
+  - challenge shows target 30, hides the blue scoreboard, and reports TARGET MISSED,
+  - AI match: the clock counts down, FUEL is collected, launched and scored, Blue Vector scores
+    and climbs, pause works, results show a win/loss outcome, Play Again resets clock and score,
+  - three completed matches are recorded in local statistics.
 
 ### Performance note
 
-The headless test environment uses SwiftShader (CPU rendering) and reports ~10–13 FPS at
+The headless test environment uses SwiftShader (CPU rendering) and reports ~10–14 FPS at
 1280×800; this is **not** representative of a GPU-backed browser. The 60 FPS target has not
-been verified on real hardware. Physically the scene is small (one robot, 72 sphere bodies,
-static field), so rendering is expected to be the limiting factor.
+been verified on real hardware. Physically the scene is small (one or two robots, 72 sphere
+bodies, static field), so rendering is expected to be the limiting factor.
 
-## Known limitations (v0.3)
+## Known limitations (v0.5)
 
-- One AI opponent with a single fixed blue robot configuration; no defensive play, passing or
-  alliance-level strategy, and no robot-to-robot coordination.
-- The AI aims by rotating its chassis (no turret) and uses simple steering avoidance rather than
-  a full path planner.
-- No robot selection screen; one placeholder swerve configuration.
+- One AI opponent on the balanced Vector spec; no defensive play, passing or alliance-level
+  strategy, and no robot-to-robot coordination.
+- The AI aims by rotating its chassis (no turret) and uses simple steering avoidance rather
+  than a full path planner.
+- Robot selection swaps configuration only; there is no CAD-style builder and no licensed team
+  robot model.
 - FUEL launch uses a gameplay shot solution rather than a flywheel/hood model.
 - Bumpers/chassis are simplified to one cuboid collider.
 - Camera can pass through the alliance wall when reversing near a wall.
+- Statistics are local to one browser; there is no account, leaderboard or cloud sync.
 - Only the REBUILT game is configured; adding another season requires a new `GameDefinition`
   and a matching scoring-rule implementation in the lifecycle controller.
 - Rapier's inlined WASM makes the initial JS bundle large (~1.9 MB gzipped); it is a static,
@@ -241,9 +281,9 @@ static field), so rendering is expected to be the limiting factor.
 
 ## Roadmap
 
-- **v0.3** ✅ Deterministic autonomous AI opponents with waypoint navigation, recovery, FUEL
-  collection, scoring and difficulty levels.
-- **v0.4** Robot selection, distinct configurations, optional licensed model loading.
-- **v0.5** Free practice, scoring challenge, autonomous challenge, AI match, settings and
-  local statistics.
+- **v0.1** ✅ Playable robot, field and camera.
+- **v0.2** ✅ FUEL, HUB scoring and the full match lifecycle.
+- **v0.3** ✅ Deterministic AI opponent with difficulty levels.
+- **v0.4** ✅ Three selectable robots with distinct drivetrains, mass and hopper capacities.
+- **v0.5** ✅ Practice, scoring challenge, AI match, and local career statistics.
 - **Multiplayer** after single-player is stable; architecture proposal only, not implemented.
