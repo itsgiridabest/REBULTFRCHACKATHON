@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Drivetrain, quaternionFromYaw, yawFromQuaternion } from './drivetrain'
 import { getRobotSpec } from '../robots/specs'
 
-const spec = getRobotSpec('vector-swerve')
+const spec = getRobotSpec('turret-swerve')
 const DT = 1 / 60
 
 function createArena() {
@@ -108,7 +108,7 @@ describe('Drivetrain', () => {
   })
 
   it('ignores strafe input on a tank drivetrain', () => {
-    const tankSpec = getRobotSpec('bulwark-tank')
+    const tankSpec = getRobotSpec('dumper-tank')
     const { world } = createArena()
     const body = createRobotBody(world, 0, 0, tankSpec)
     const drivetrain = new Drivetrain(body, tankSpec)

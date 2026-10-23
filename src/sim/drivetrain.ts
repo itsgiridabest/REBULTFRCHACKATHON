@@ -5,6 +5,13 @@ import { ROBOT_LIMITS } from './config'
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value))
 
+/** Fraction of the motor authority available when coasting with no input. */
+const COAST_FACTOR = 0.55
+/** Extra lateral grip a tank drivetrain gets over the carpet. */
+const TANK_GRIP_FACTOR = 1.6
+/** Top-speed penalty for turning a tank on the spot, which scrubs its wheels. */
+const TANK_TURN_SCRUB = 0.32
+
 export function yawFromQuaternion(q: { x: number; y: number; z: number; w: number }): number {
   return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z))
 }
@@ -19,7 +26,9 @@ export function quaternionFromYaw(yaw: number): { x: number; y: number; z: numbe
  *
  * Swerve is modelled as a holonomic base: the controller tracks a world-space
  * velocity target built from the robot's forward/strafe axes, with the same
- * acceleration and top-speed limits the real drivetrain would have.
+ * acceleration and top-speed limits the real drivetrain would have. Tank drive
+ * gets a lateral grip term (wheels cannot slide sideways) and scrubs a little
+ * speed while turning hard.
  */
 export class Drivetrain {
   private readonly body: RigidBody
@@ -39,23 +48,43 @@ export class Drivetrain {
 
     let forward = clamp(command.forward, -1, 1)
     let strafe = this.spec.drivetrain === 'swerve' ? clamp(command.strafe, -1, 1) : 0
+    const omegaInput = clamp(command.omega, -1, 1)
     const magnitude = Math.hypot(forward, strafe)
     if (magnitude > 1) {
       forward /= magnitude
       strafe /= magnitude
     }
 
-    const targetVx = (fx * forward + rx * strafe) * this.spec.maxSpeedMs
-    const targetVz = (fz * forward + rz * strafe) * this.spec.maxSpeedMs
+    const coasting =
+      Math.abs(forward) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(omegaInput) < 0.05
+
+    let speedScale = 1
+    if (this.spec.drivetrain === 'tank') {
+      // A heavy tank scrubs speed when pivoting on its wheels.
+      speedScale = 1 - TANK_TURN_SCRUB * Math.abs(omegaInput)
+    }
+
+    const targetVx = (fx * forward + rx * strafe) * this.spec.maxSpeedMs * speedScale
+    const targetVz = (fz * forward + rz * strafe) * this.spec.maxSpeedMs * speedScale
     const velocity = this.body.linvel()
-    const maxDv = this.spec.maxAccelMs2 * dt
+    const maxDv = this.spec.maxAccelMs2 * (coasting ? COAST_FACTOR : 1) * dt
     const dvx = clamp(targetVx - velocity.x, -maxDv, maxDv)
     const dvz = clamp(targetVz - velocity.z, -maxDv, maxDv)
     const mass = this.body.mass()
 
     this.body.applyImpulse({ x: dvx * mass, y: 0, z: dvz * mass }, true)
 
-    this.applyYaw(clamp(command.omega, -1, 1) * this.spec.maxOmegaRadS, dt)
+    if (this.spec.drivetrain === 'tank') {
+      // Kill sideways slide: a tank's wheels cannot strafe, even when shoved.
+      const lateral = velocity.x * rx + velocity.z * rz
+      const grip = this.spec.maxAccelMs2 * TANK_GRIP_FACTOR * dt
+      const cancel = clamp(lateral, -grip, grip)
+      if (Math.abs(cancel) > 1e-5) {
+        this.body.applyImpulse({ x: -cancel * rx * mass, y: 0, z: -cancel * rz * mass }, true)
+      }
+    }
+
+    this.applyYaw(omegaInput * this.spec.maxOmegaRadS, dt)
   }
 
   /** Actively brake toward zero velocity and yaw rate. */

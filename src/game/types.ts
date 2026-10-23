@@ -26,6 +26,10 @@ export interface SpawnZone {
   widthM: number
   depthM: number
   count: number
+  /** Staging surface height; pieces spawn here and fall into place. */
+  heightM?: number
+  /** Loose layers to pile into (DEPOT bins and OUTPOST chutes hold piles). */
+  layers?: number
 }
 
 export interface PieceDefinition {
@@ -34,8 +38,8 @@ export interface PieceDefinition {
   massKg: number
   /** Number of pieces simulated at once (bounded for performance). */
   count: number
-  /** Onboard capacity (simulator concession: real REBUILT has no control limit). */
-  capacity: number
+  /** FUEL a robot may preload before the match clock starts. */
+  preload: number
   color: number
   spawnZones: SpawnZone[]
 }

@@ -1,26 +1,83 @@
-import type { GameMode, Snapshot } from '../sim/types'
+import type { GameMode, Snapshot, TeamId } from '../sim/types'
 import { GAME_MODES, MODE_INFO } from '../sim/types'
 import { AI_DIFFICULTY_ORDER, AI_TUNING, type AiDifficulty } from '../sim/ai'
 import { ROBOT_SPECS, getRobotSpec } from '../robots/specs'
+import type { ScoreBreakdown } from '../sim/presentation'
+import { openingRise, shootingBand } from '../sim/ballistics'
 
 const CONTROL_ROWS: Array<[string, string]> = [
   ['W / S', 'Drive forward / reverse'],
   ['A / D', 'Strafe left / right'],
   ['Q / E', 'Rotate counter-clockwise / clockwise'],
-  ['F', 'Launch a held FUEL'],
-  ['R', 'Reset robot to the starting line'],
+  ['F', 'Spin up the flywheel and fire'],
+  ['C', 'Cycle chase / driver station / onboard'],
+  ['R', 'Reset to the starting line'],
   ['Space', 'Emergency stop'],
   ['Esc', 'Pause / resume'],
-  ['G', 'Toggle development grid'],
+  ['G / M', 'Grid / arena audio'],
 ]
+
+function BreakdownRow({
+  label,
+  detail,
+  value,
+}: {
+  label: string
+  detail: string
+  value: number
+}) {
+  return (
+    <div className="breakdown-row">
+      <span>{label}</span>
+      <small>{detail}</small>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function AllianceBreakdown({
+  team,
+  breakdown,
+}: {
+  team: TeamId
+  breakdown: ScoreBreakdown
+}) {
+  return (
+    <div className={`breakdown-card breakdown-${team}`}>
+      <header>
+        <span className="breakdown-dot" aria-hidden="true" />
+        {team.toUpperCase()} ALLIANCE
+      </header>
+      <BreakdownRow
+        label="AUTO FUEL"
+        detail={`${breakdown.autoFuel} × 1 pt`}
+        value={breakdown.autoPoints}
+      />
+      <BreakdownRow
+        label="TELEOP FUEL"
+        detail={`${breakdown.teleopFuel} × 1 pt`}
+        value={breakdown.teleopPoints}
+      />
+      <BreakdownRow label="TOWER" detail="climb award" value={breakdown.towerPoints} />
+      <div className="breakdown-total">
+        <span>TOTAL</span>
+        <strong>{breakdown.total}</strong>
+      </div>
+    </div>
+  )
+}
 
 export function LoadingScreen() {
   return (
     <div className="screen">
       <div className="screen-card loading-card">
         <div className="spinner" />
-        <h2>SPINNING UP THE FIELD</h2>
-        <p className="muted">Loading Rapier physics and the REBUILT arena…</p>
+        <p className="eyebrow">BUILDING THE FIELD</p>
+        <h2>SPINNING UP THE ARENA</h2>
+        <p className="muted">Loading Rapier physics, the REBUILT field and 72 FUEL…</p>
+        <div className="loading-bar">
+          <span />
+        </div>
       </div>
     </div>
   )
@@ -64,12 +121,19 @@ export function StartScreen({
   const spec = getRobotSpec(robotId)
   const stats = snapshot.stats
   const modeInfo = MODE_INFO[mode]
+  const timing = snapshot.game.timing
+  const schedule = snapshot.shiftSchedule
+  const autoLabel = (team: TeamId) => (team === 'red' ? 'RED' : 'BLUE')
+  const band = shootingBand(
+    spec.shooterExitSpeedMs,
+    openingRise(snapshot.game.hub.openingHeightM),
+  )
 
   return (
     <div className="screen">
       <div className="screen-card start-card">
         <div className="start-grid">
-          <div>
+          <div className="hero-main">
             <p className="eyebrow">
               FRC {snapshot.game.season} · {snapshot.game.name} · UNOFFICIAL SIMULATOR
             </p>
@@ -78,106 +142,109 @@ export function StartScreen({
               <span className="title-accent">FIELD</span>
             </h1>
             <p className="lead">
-              Play a full 2:40 REBUILT match. Collect FUEL, score in your HUB while it is active,
-              and dock at the TOWER before the buzzer.
+              A full 2:40 REBUILT match in your browser. Pick a role — a 50-FUEL dumper, a
+              30-FUEL turret bot or a fast 15-FUEL cycler — collect yellow FUEL, score it through
+              the HUB opening while your lights are on, and dock at the TOWER before the buzzer.
             </p>
-            <ul className="feature-list">
-              <li>
-                <span className="feature-index">01</span> Physical FUEL, intake and arcing launches
-              </li>
-              <li>
-                <span className="feature-index">02</span> Active / inactive HUB shifts and a live clock
-              </li>
-              <li>
-                <span className="feature-index">03</span> Three selectable robots with real trade-offs
-              </li>
-              <li>
-                <span className="feature-index">04</span> Practice, scoring challenge or an AI match
-              </li>
-            </ul>
 
-            <div className="select-block">
-              <span className="eyebrow">GAME MODE</span>
-              <div className="mode-row">
-                {GAME_MODES.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`mode-btn ${mode === option ? 'is-active' : ''}`}
-                    onClick={() => onMode(option)}
-                    data-testid={`mode-${option}`}
-                  >
-                    <strong>{MODE_INFO[option].label}</strong>
-                    <small>{MODE_INFO[option].blurb}</small>
-                  </button>
-                ))}
+            <div className="hero-facts">
+              <div>
+                <span>MATCH</span>
+                <strong>2:40</strong>
+              </div>
+              <div>
+                <span>AUTO</span>
+                <strong>0:{String(timing.autoS).padStart(2, '0')}</strong>
+              </div>
+              <div>
+                <span>SHIFTS</span>
+                <strong>
+                  {timing.shifts} × 0:{timing.shiftS}
+                </strong>
+              </div>
+              <div>
+                <span>END GAME</span>
+                <strong>0:{timing.endgameS}</strong>
               </div>
             </div>
 
-            <div className="select-block">
-              <span className="eyebrow">ROBOT</span>
-              <div className="robot-row">
-                {ROBOT_SPECS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className={`robot-btn ${robotId === option.id ? 'is-active' : ''}`}
-                    onClick={() => onRobot(option.id)}
-                    data-testid={`robot-${option.id}`}
-                  >
-                    <span className="robot-btn-top">
-                      <strong>{option.name}</strong>
-                      <span className="badge">{option.drivetrain.toUpperCase()}</span>
-                    </span>
-                    <small>{option.teamLabel}</small>
-                    <span className="robot-meta">
-                      {option.maxSpeedMs.toFixed(1)} m/s · {option.fuelCapacity} FUEL ·{' '}
-                      {option.massKg} kg
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <div className="scoring-strip">
+              <span className="score-chip fuel">FUEL 1 PT</span>
+              <span className="score-chip">AUTO TOWER 15</span>
+              <span className="score-chip">TOWER 10 / 20 / 30</span>
+              <span className="score-chip dim">INACTIVE HUB 0</span>
             </div>
 
-            {modeInfo.needsOpponent ? (
-              <div className="select-block">
-                <span className="eyebrow">AI OPPONENT · DIFFICULTY</span>
-                <div className="difficulty-row">
-                  {AI_DIFFICULTY_ORDER.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={`difficulty-btn ${difficulty === option ? 'is-active' : ''}`}
-                      onClick={() => onDifficulty(option)}
-                      data-testid={`difficulty-${option}`}
-                    >
-                      <strong>{AI_TUNING[option].label}</strong>
-                      <small>{AI_TUNING[option].blurb}</small>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            <button
-              className="btn btn-primary"
-              onClick={onStart}
-              type="button"
-              data-testid="start-match"
-            >
-              START {modeInfo.label}
-              <span aria-hidden="true"> →</span>
-            </button>
-            <p className="fineprint start-note">
-              {modeInfo.blurb} Esc pauses at any time.
+            <p className="shoot-note">
+              <strong>SHOOTING:</strong> hold F to spin the flywheel up. Once it is warm, every
+              firing cycle lobs a FUEL toward your HUB — the hood solves the arc, but you have to be
+              pointed at the opening and inside the painted band for this robot:{' '}
+              <strong>
+                {band.minM.toFixed(1)}–{band.maxM.toFixed(1)} m
+              </strong>
+              . A cold wheel falls short, and a shot that is too close hits the HUB face instead of
+              dropping in.
             </p>
+            <p className="shoot-note staging-note">
+              <strong>STAGING:</strong> 24 FUEL start in each DEPOT, 24 in each OUTPOST chute and 192
+              in the neutral-zone corral, with 8 of those preloaded in your hopper — scaled from
+              the official 504-piece field. The FUEL you score leaves the HUB through its
+              neutral-zone exits and rolls back into play.
+            </p>
+
+            <div className="match-flow">
+              <div className="match-flow-head">
+                <span className="eyebrow">HOW A MATCH RUNS</span>
+                <p>
+                  HUBs do not all stay lit. The alliance that scored more FUEL in AUTO has its HUB
+                  go dark first, then the lights alternate every 25-second shift.
+                </p>
+              </div>
+              <div className="flow-grid">
+                <article className="flow-card flow-auto">
+                  <span className="flow-time">0:00 — 0:{String(timing.autoS).padStart(2, '0')}</span>
+                  <strong>AUTONOMOUS</strong>
+                  <p>Both HUBs lit. AUTO FUEL decides who goes dark first: the higher AUTO total loses Shift 1.</p>
+                  <span className="flow-hub hub-both">BOTH HUBS</span>
+                </article>
+                <article className="flow-card flow-transition">
+                  <span className="flow-time">
+                    AUTO END → 0:{timing.transitionS} TRANSITION
+                  </span>
+                  <strong>TRANSITION</strong>
+                  <p>Three bells. Both HUBs stay lit while a white chase marks the HUB that goes dark in Shift 1.</p>
+                  <span className={`flow-hub hub-${snapshot.autoWinner}`}>
+                    {snapshot.status === 'ready'
+                      ? 'SET BY AUTO FUEL'
+                      : `${autoLabel(snapshot.autoWinner)} HUB DARK NEXT`}
+                  </span>
+                </article>
+                <article className="flow-card flow-shifts">
+                  <span className="flow-time">
+                    {timing.shifts} × 0:{timing.shiftS} = 1:40
+                  </span>
+                  <strong>ALLIANCE SHIFTS</strong>
+                  <p>One HUB lit, one dark. Lights pulse for 3 seconds before each change. Dark HUB scores nothing.</p>
+                  <span className="flow-hub hub-alternate">
+                    {schedule.map((team) => autoLabel(team).slice(0, 1)).join(' → ')}
+                  </span>
+                </article>
+                <article className="flow-card flow-endgame">
+                  <span className="flow-time">FINAL 0:{timing.endgameS}</span>
+                  <strong>END GAME</strong>
+                  <p>Steam whistle. Both HUBs lit. Hold still in your TOWER zone to score the mid-rung climb.</p>
+                  <span className="flow-hub hub-both">BOTH + CLIMB</span>
+                </article>
+              </div>
+            </div>
           </div>
 
           <aside className="start-side">
-            <div className="robot-card">
+            <div className="robot-card selected-robot">
               <div className="robot-card-top">
                 <span className="eyebrow">SELECTED ROBOT</span>
                 <span className="badge">{spec.drivetrain.toUpperCase()}</span>
+                <span className="badge role">{spec.role}</span>
               </div>
               <h3>{spec.name}</h3>
               <p className="muted">{spec.description}</p>
@@ -197,6 +264,26 @@ export function StartScreen({
                 <div>
                   <span>FUEL CAP.</span>
                   <strong>{spec.fuelCapacity}</strong>
+                </div>
+                <div>
+                  <span>SHOT SPEED</span>
+                  <strong>{spec.shooterExitSpeedMs.toFixed(1)} m/s</strong>
+                </div>
+                <div>
+                  <span>SPIN-UP</span>
+                  <strong>{spec.shooterSpinUpS.toFixed(2)} s</strong>
+                </div>
+                <div>
+                  <span>FEED RATE</span>
+                  <strong>{(1 / spec.shotIntervalS).toFixed(1)}/s</strong>
+                </div>
+                <div>
+                  <span>TURRET</span>
+                  <strong>
+                    {spec.turret
+                      ? `±${Math.round((spec.turretHalfRangeRad * 180) / Math.PI)}°`
+                      : 'Fixed'}
+                  </strong>
                 </div>
                 <div>
                   <span>ACCEL</span>
@@ -221,10 +308,6 @@ export function StartScreen({
                   <strong>{stats?.wins ?? 0}</strong>
                 </div>
                 <div>
-                  <span>LOSSES</span>
-                  <strong>{stats?.losses ?? 0}</strong>
-                </div>
-                <div>
                   <span>BEST SCORE</span>
                   <strong>{stats?.bestScore ?? 0}</strong>
                 </div>
@@ -232,12 +315,8 @@ export function StartScreen({
                   <span>BEST CHALLENGE</span>
                   <strong>{stats?.bestChallengeScore ?? 0}</strong>
                 </div>
-                <div>
-                  <span>TIES</span>
-                  <strong>{stats?.ties ?? 0}</strong>
-                </div>
               </div>
-              <p className="fineprint">Saved in this browser only. Clear site data to reset.</p>
+              <p className="fineprint-inline">Saved in this browser only.</p>
             </div>
 
             <div className="controls-help">
@@ -254,10 +333,92 @@ export function StartScreen({
           </aside>
         </div>
 
+        <section className="setup">
+          <div className="setup-left">
+          <div className="select-block mode-block">
+            <span className="eyebrow">GAME MODE</span>
+            <div className="mode-row">
+              {GAME_MODES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={`mode-btn ${mode === option ? 'is-active' : ''}`}
+                  onClick={() => onMode(option)}
+                  data-testid={`mode-${option}`}
+                >
+                  <strong>{MODE_INFO[option].label}</strong>
+                  <small>{MODE_INFO[option].blurb}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="select-block robot-block">
+            <span className="eyebrow">ROBOT</span>
+            <div className="robot-row">
+              {ROBOT_SPECS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={`robot-btn ${robotId === option.id ? 'is-active' : ''}`}
+                  onClick={() => onRobot(option.id)}
+                  data-testid={`robot-${option.id}`}
+                >
+                  <span className="robot-btn-top">
+                    <strong>{option.name}</strong>
+                    <span className="badge">{option.drivetrain.toUpperCase()}</span>
+                  </span>
+                  <small>{option.teamLabel}</small>
+                  <span className="robot-meta">
+                    {option.maxSpeedMs.toFixed(1)} m/s · {option.fuelCapacity} FUEL ·{' '}
+                    {option.massKg} kg
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {modeInfo.needsOpponent ? (              <div className="select-block ai-block">
+                <span className="eyebrow">AI OPPONENT · DIFFICULTY</span>
+              <div className="difficulty-row">
+                {AI_DIFFICULTY_ORDER.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={`difficulty-btn ${difficulty === option ? 'is-active' : ''}`}
+                    onClick={() => onDifficulty(option)}
+                    data-testid={`difficulty-${option}`}
+                  >
+                    <strong>{AI_TUNING[option].label}</strong>
+                    <small>{AI_TUNING[option].blurb}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          </div>
+
+          <div className="start-actions">
+            <button
+              className="btn btn-primary btn-start"
+              onClick={onStart}
+              type="button"
+              data-testid="start-match"
+            >
+              START {modeInfo.label}
+              <span aria-hidden="true"> →</span>
+            </button>
+            <p className="start-note">
+              {modeInfo.blurb} A 3-second field-ready countdown starts every match.
+            </p>
+          </div>
+        </section>
+
         <p className="fineprint">
           Fan-made, unofficial approximation of the 2026 FIRST Robotics Competition game REBUILT.
-          Not affiliated with FIRST. Not competition-accurate. Rules and dimensions are simplified
-          for playable browser simulation.
+          Not affiliated with FIRST. Field dimensions follow the 2026 Game Manual (arena §5, game
+          details §6), but scoring, FUEL quantity, climbing and the AI are simplified for playable
+          browser simulation.
         </p>
       </div>
     </div>
@@ -288,6 +449,10 @@ export function ResultsScreen({
           : 'TARGET MISSED'
         : 'PRACTICE COMPLETE'
 
+  const red = snapshot.breakdown.red
+  const blue = snapshot.breakdown.blue
+  const margin = Math.abs(red.total - blue.total)
+
   return (
     <div className="screen">
       <div className="screen-card results-card">
@@ -300,14 +465,18 @@ export function ResultsScreen({
           <div className="result-team red">
             <span>RED ALLIANCE</span>
             <strong data-testid="results-score">{snapshot.redScore}</strong>
-            <small>{snapshot.redFuel} FUEL SCORED</small>
+            <small>
+              {red.autoFuel} AUTO FUEL · {red.teleopFuel} TELEOP · {red.towerPoints} TOWER
+            </small>
           </div>
           <span className="result-vs">:</span>
           {snapshot.mode === 'match' ? (
             <div className="result-team blue">
               <span>BLUE ALLIANCE</span>
               <strong>{snapshot.blueScore}</strong>
-              <small>{snapshot.blueFuel} FUEL SCORED</small>
+              <small>
+                {blue.autoFuel} AUTO FUEL · {blue.teleopFuel} TELEOP · {blue.towerPoints} TOWER
+              </small>
             </div>
           ) : snapshot.mode === 'challenge' ? (
             <div className="result-team target">
@@ -317,18 +486,43 @@ export function ResultsScreen({
             </div>
           ) : (
             <div className="result-team target">
-              <span>FUEL COLLECTED</span>
+              <span>FUEL SCORED</span>
               <strong>{snapshot.redFuel}</strong>
               <small>FREE PRACTICE</small>
             </div>
           )}
         </div>
 
+        <div className="breakdown-grid">
+          <AllianceBreakdown team="red" breakdown={red} />
+          {snapshot.mode === 'match' ? (
+            <AllianceBreakdown team="blue" breakdown={blue} />
+          ) : (
+            <div className="breakdown-card breakdown-summary">
+              <header>MATCH SUMMARY</header>
+              <div className="summary-row">
+                <span>AUTO WINNER</span>
+                <strong className={`summary-${snapshot.autoWinner}`}>
+                  {snapshot.autoWinner.toUpperCase()} ALLIANCE
+                </strong>
+              </div>
+              <div className="summary-row">
+                <span>SHIFT 1 LIGHTS</span>
+                <strong>{snapshot.shiftSchedule[0]?.toUpperCase()} HUB</strong>
+              </div>
+              <div className="summary-row">
+                <span>FUEL ON FIELD</span>
+                <strong>{snapshot.fuelOnField}</strong>
+              </div>
+              <div className="breakdown-total">
+                <span>FUEL SCORED</span>
+                <strong>{snapshot.redFuel}</strong>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="result-stats">
-          <div>
-            <span>FUEL SCORED</span>
-            <strong>{snapshot.redFuel}</strong>
-          </div>
           <div>
             <span>TOWER POINTS</span>
             <strong>{snapshot.towerPoints.red}</strong>
@@ -349,13 +543,19 @@ export function ResultsScreen({
             <span>BEST CHALLENGE</span>
             <strong>{snapshot.stats?.bestChallengeScore ?? 0}</strong>
           </div>
+          <div>
+            <span>MARGIN</span>
+            <strong>{snapshot.mode === 'match' ? margin : '—'}</strong>
+          </div>
         </div>
 
-        <p className="muted">
+        <p className="muted result-note">
           {snapshot.mode === 'match'
-            ? 'Full REBUILT lifecycle with active/inactive HUB shifts and end-game climbing.'
+            ? margin === 0
+              ? 'Dead even. Real REBUILT matches are decided by FUEL in the HUB and TOWER climbs.'
+              : `${margin} point${margin === 1 ? '' : 's'} decided it.`
             : snapshot.mode === 'challenge'
-              ? 'Solo timed scoring run. Rack up FUEL in your HUB and dock at the TOWER before the buzzer.'
+              ? 'Solo timed scoring run. Beat the target by feeding the active HUB and climbing late.'
               : 'Free run of the full 2:40 lifecycle without an opponent or a score target.'}
         </p>
 
@@ -392,7 +592,12 @@ export function PauseScreen({
       <div className="screen-card pause-card">
         <p className="eyebrow">SIMULATION HELD</p>
         <h2>PAUSED</h2>
-        <p className="muted">Physics is frozen. Resume to keep driving.</p>
+        <p className="muted">Physics and the match clock are frozen. Resume to keep driving.</p>
+        <div className="pause-keys">
+          <span className="key">Esc</span> resume
+          <span className="key">F</span> launch
+          <span className="key">Space</span> e-stop
+        </div>
         <div className="button-row">
           <button className="btn btn-primary" onClick={onResume} type="button">
             RESUME
@@ -401,7 +606,6 @@ export function PauseScreen({
             RESET ROBOT
           </button>
         </div>
-        <p className="fineprint">Press Esc to resume.</p>
       </div>
     </div>
   )

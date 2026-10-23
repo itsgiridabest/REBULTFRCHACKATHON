@@ -8,8 +8,9 @@ the clock or an AI opponent.
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.5 — robot selection, practice and challenge modes.** Multiplayer is
-not implemented; see [Roadmap](#roadmap).
+**Current milestone: v0.8 — turret / dumper / cycler archetypes with real hopper capacities,
+a pass-through HUB that returns scored FUEL to the field, plus the v0.7 shooting and staging
+model.** Multiplayer is not implemented; see [Roadmap](#roadmap).
 
 ## Stack
 
@@ -51,11 +52,11 @@ npm test           # Vitest (Node; Rapier WASM runs headless)
 | Mode | Opponent | Target | Purpose |
 | --- | --- | --- | --- |
 | PRACTICE | None | None | Free run of the full 2:40 lifecycle. Learn the field, intake and shot arcs. |
-| CHALLENGE | None | 30 points | Solo scoring run. Beat the target before the buzzer. |
-| AI MATCH | Blue Vector (AI) | Highest score wins | Full 1v1 with active/inactive HUB shifts and end-game climbs. |
+| CHALLENGE | None | 100 points | Solo scoring run. Beat the ENERGIZED FUEL threshold before the buzzer. |
+| AI MATCH | Blue Turret (AI) | Highest score wins | Full 1v1 with active/inactive HUB shifts and end-game climbs. |
 
 The mode, robot and AI difficulty are chosen on the start screen. Changing the mode or robot
-rebuilds the simulation once (the field and all 72 FUEL return to their start state); the AI
+rebuilds the simulation once (the field and all 240 FUEL return to their start state); the AI
 difficulty can be changed between matches. Local statistics (matches, wins, losses, ties, best
 score, best challenge score) are stored in `localStorage` in this browser only.
 
@@ -63,14 +64,26 @@ score, best challenge score) are stored in `localStorage` in this browser only.
 
 All three are original placeholder configurations, not reproductions of any team's robot.
 
-| Robot | Drive | Top speed | Accel | Mass | Hopper | Trade-off |
+| Robot | Role | Drive | Top speed | Mass | Hopper | Function |
 | --- | --- | --- | --- | --- | --- | --- |
-| Vector | Swerve | 4.6 m/s | 7.0 m/s² | 60 kg | 8 FUEL | Balanced; the AI also uses these limits. |
-| Bulwark | Tank | 3.9 m/s | 5.4 m/s² | 92 kg | 10 FUEL | No strafing, slow to turn, hard to push, big hopper. |
-| Sparrow | Swerve | 5.4 m/s | 9.0 m/s² | 46 kg | 5 FUEL | Fastest and most agile, small hopper, easily pushed. |
+| Turret | TURRET | Swerve | 4.4 m/s | 64 kg | 30 FUEL | Launcher swings ±150° independently of the chassis, so it can shoot while driving; single-barrel feed ≈ 2.9 FUEL/s. |
+| Dumper | DUMPER | Tank | 4.0 m/s | 96 kg | 50 FUEL | Wide drum, no turret, streams ≈ 8.3 FUEL/s — empties the whole hopper in about six seconds, but the chassis has to aim. |
+| Sprinter | CYCLER | Swerve | 5.4 m/s | 46 kg | 15 FUEL | Fastest and most agile, quickest spin-up, ≈ 4.5 FUEL/s; runs dry quickly and gets pushed. |
+
+Those capacities are the 2026 archetypes, not guesses: teams documented ~30 FUEL turret bots
+(10011, 900, 5010's single-barrel turret) and ~45–50 FUEL drum/dumper bots (2079, 3255,
+1710), with 80–100 only as an aspirational target. The simulator keeps the two extremes and a
+small cycler so the trade-off is playable.
 
 Tank drive ignores strafe input (A / D do nothing); Q / E still rotate the chassis. Mass is a
-real Rapier body property, so a heavy Bulwark genuinely wins shoving matches against a Sparrow.
+real Rapier body property, so the 96 kg Dumper genuinely wins shoving matches against a 46 kg
+Sprinter.
+
+Shooter hardware differs too: Turret fires at 10.4 m/s with a 0.62 s spin-up and a 0.34 s feed,
+Dumper at 9.1 m/s / 0.85 s / 0.12 s, Sprinter at 10.3 m/s / 0.50 s / 0.22 s. A faster flywheel
+extends the far edge of the scoring band; because close shots need a steeper lob, it also raises
+the near edge. Feed rate is the other half of the trade: a dumper can empty 50 FUEL through a
+wide drum while a turret places ~3 per second.
 
 ## Controls
 
@@ -79,15 +92,83 @@ real Rapier body property, so a heavy Bulwark genuinely wins shoving matches aga
 | W / S | Drive forward / reverse |
 | A / D | Strafe left / right (swerve only) |
 | Q / E | Rotate counter-clockwise / clockwise |
-| F | Launch held FUEL (hold to keep firing) |
+| F | Spin the flywheel up and fire (hold) |
+| C | Cycle chase / driver-station / onboard cameras |
 | R | Reset robot to the red starting line |
 | Space | Toggle emergency stop |
 | Esc | Pause / resume |
 | G | Toggle the 1 m development grid |
+| M | Mute / unmute the synthesized arena cues |
 
-The HUD shows the mode, match clock, period (AUTO / TRANSITION / SHIFT 1–4 / END GAME), scores,
-active/inactive HUB lights, FUEL held, FUEL scored, speed, heading, position, climb progress,
-robot, AI difficulty, FPS and simulation status.
+The HUD is a broadcast-style scoreboard: alliance scores with AUTO/TELEOP/TOWER splits, the match
+clock and period, a proportional match timeline (AUTO / TRANSITION / four SHIFTS / END GAME),
+HUB light states, FUEL held and on field, speed, heading, position, climb progress, AI
+difficulty, FPS and simulation status. A 3-second field-ready countdown precedes every match.
+
+The telemetry panel also carries live shooter state: flywheel percentage, solved hood angle,
+distance to your HUB, the scoring band, turret angle (or `FIXED LAUNCHER`), and an `ON TARGET` /
+`TURN TO HUB` alignment flag with a range verdict (`TOO CLOSE` / `IN RANGE` / `TOO FAR`). The
+hopper is shown as a fill bar because the big bots carry 30–50 FUEL.
+
+## Shooting model
+
+Shots are projectiles, not homing darts:
+
+- **Roles.** A turret swings its launcher ±150° so it can shoot while driving; a fixed launcher
+  (dumper, cycler) only has a ±0.18 rad hood gimbal, so the chassis must aim. A dumper trades
+  that for a 50-FUEL hopper and an 8.3 FUEL/s feed; a turret carries 30 and fires deliberately.
+- **Preloads.** Each robot starts with up to 8 FUEL staged in its hopper (the legal maximum).
+  The rest is on the field. Holding F at the start of AUTO means you can score immediately.
+- **Flywheel spin-up.** Holding F ramps the flywheel to full speed over the robot's
+  `shooterSpinUpS` (0.55–0.95 s). Firing a cold wheel is refused, and every shot knocks 16%
+  off the wheel, so sustained fire needs a moment to recover.
+- **Fixed exit speed.** FUEL leaves at `shooterExitSpeedMs` (8.8–10.3 m/s) scaled by current
+  flywheel speed. There is no speed boost for being closer.
+- **Lob into the HUB.** The hood solves the *high* ballistic arc that arrives at the 1.83 m
+  opening descending, because only a descending ball can fall through the 1.06 m hole. The
+  usable band depends on the flywheel: Turret roughly 3.5–9.5 m, Dumper 2.6–7.0 m, Sprinter
+  3.5–9.5 m. Closer than that the required angle is steeper than the 80° hood, so the shot hits
+  the HUB face; further away the required arc does not exist and the ball falls short. The band
+  is painted on the carpet around each HUB and echoed by the HUD range meter.
+- **Chassis alignment.** The hood can chase the HUB within a ±0.18 rad gimbal, so you need to be
+  roughly pointed at your own HUB. The ball also inherits the robot's velocity, so firing while
+  sliding sideways pushes the shot off target.
+- **Real collisions.** FUEL is a CCD-enabled 0.075 m sphere that can be blocked by the HUB rim,
+  bumps, trenches and other robots. Scoring is a swept check against the opening plane, so a
+  10.4 m/s shot cannot tunnel through it.
+- **Pass-through HUB.** A scored piece is not deleted: the HUB processes it for about a second
+  and pushes it out of one of its four neutral-zone exits with real velocity. A scored burst
+  trickles back onto the field at roughly 7 pieces/s per HUB, so the neutral zone refills during
+  the match, as it does at a real event.
+
+## Intake and staging
+
+FUEL is not magnetic — the intake is a front roller with a real mouth:
+
+- **Front only.** A piece is only swallowed when it is in front of the bumper line, within the
+  robot's width plus a small funnel, and within reach of the roller. A ball behind or beside the
+  chassis is never eaten. Faster driving extends the sweep distance, so a rolling pickup is
+  easier than a stationary one.
+- **DEPOT piles.** 24 FUEL start in each of the two DEPOTs, piled behind the 1 in steel barrier
+  in two loose layers. A robot has to drive nose-first into the pile and reach over the barrier.
+- **OUTPOST chutes.** 24 FUEL start stacked in each 15° OUTPOST chute at 0.72 m. They drop out
+  of the chute mouth onto the carpet beside the OUTPOST and have to be collected from there.
+- **Neutral corral.** The remaining pieces sit in a 5.23 m × 1.83 m band across the CENTER LINE,
+  staged as a jittered loose layer (the real field corrals 360–408 pieces there).
+- **Preload.** Up to 8 pieces start in each hopper (the legal maximum), regardless of how big
+  the hopper is.
+- **HUB exits.** Scored FUEL leaves the HUB through one of its four neutral-zone exits and rolls
+  back into play instead of vanishing.
+
+## Cameras
+
+| Preset | View |
+| --- | --- |
+| CHASE | Default broadcast chase camera with speed pull-back and FOV widening. |
+| DRIVER STN | Fixed 1.72 m seat behind the red alliance wall — the view a drive coach has. |
+| ONBOARD | 1.02 m robot's-eye view looking down the field, widening with speed. |
+
+Press C to cycle. The active preset is shown in the HUD.
 
 ## The game (REBUILT 2026, simplified)
 
@@ -96,51 +177,72 @@ simplified approximation and is **not competition-accurate**.
 
 | Item | Simulator value | Source |
 | --- | --- | --- |
-| Field | 16.54 m × 8.07 m (651.2 in × 317.7 in) | 2026 Manual §5.2 |
-| HUB | 1.19 m square, 1.83 m opening height, 1.06 m opening | §5.4 |
-| BUMP | 1.128 m deep × 1.854 m wide × 0.165 m tall | §5.5 |
+| Field | 16.54 m × 8.07 m (651.2 in × 317.7 in) gray “Medallion” carpet | 2026 Manual §5.2 |
+| Guardrails | 0.508 m clear polycarbonate in aluminium rails, with gates | §5.2 |
+| HUB | 1.19 m square, 1.83 m opening height, 1.06 m hexagonal opening | §5.4 |
+| HUB lights | Alliance color at 100%; pulse 3 s before deactivation; white chase in TRANSITION; off when inactive | §5.4 Table 5-3 |
+| BUMP | 1.128 m deep × 1.854 m wide × 0.165 m tall, 15° alliance-colored ramps | §5.5 |
+| TRENCH | 1.194 m deep × 1.668 m wide × 1.022 m tall; 1.279 × 0.565 m underpass | §5.6 |
+| DEPOT | 1.07 m × 0.686 m steel barrier | §5.7 |
 | TOWER | 1.143 m × 1.251 m × 1.988 m, rungs at 0.686 / 1.143 / 1.6 m | §5.8 |
-| FUEL | 0.15 m diameter, 0.215 kg | §5.10.1 |
+| OUTPOST | 0.808 × 0.178 m chute opening at 0.714 m, 15° chute | §5.9.2 |
+| FUEL | 0.15 m diameter, 0.215 kg yellow foam sphere | §5.10.1 |
+| Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m neutral corral. Simulator: 240 total (24 / 24 / 192 incl. preloads) | §6.3.4 |
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
+| Audio cues | match start, buzzer, three bells, shift “power up”, steam whistle, buzzer | §5.12 Table 5-4 |
 | HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB | §6.5.3 |
 | TOWER scoring | 15 AUTO L1; 10/20/30 TELEOP L1/L2/L3 | §6.5.3 |
-| Challenge target | 30 points (simulator benchmark, not an official rule) | — |
+| Challenge target | 100 points ≈ the ENERGIZED ranking-point FUEL threshold (simulator benchmark) | §6.5 |
 
 Implemented lifecycle:
 
-1. **AUTO** (0:20) — both HUBs active, player can drive and score, level-1 climb docking.
-2. **TRANSITION** (0:10) — both HUBs active.
+0. **FIELD READY** (3 s) — pre-match countdown with the clock parked at 2:40 and both HUBs
+   dark, matching the “HUB off = match ready” light state.
+1. **AUTO** (0:20) — both HUBs lit. The player may drive and score; the HUB screens show a
+   full-brightness alliance light bar.
+2. **TRANSITION** (0:10) — both HUBs lit. A white chase runs around the HUB that will be
+   inactive in SHIFT 1, exactly as the field does during the transition shift.
 3. **SHIFT 1–4** (4 × 0:25) — the alliance with more AUTO FUEL is inactive for SHIFT 1; the
-   active HUB alternates each shift. Ties choose red deterministically (real FMS chooses at random).
-4. **END GAME** (0:30) — both HUBs active. Dock in your TOWER zone and hold still for 2.5 s
+   active HUB alternates each shift. The lit HUB’s light bar pulses for the last 3 seconds
+   before deactivation. Ties choose red deterministically (real FMS chooses at random).
+4. **END GAME** (0:30) — both HUBs lit. Dock in your TOWER zone and hold still for 2.5 s
    to score the simulated mid-rung climb (20 pts).
-5. **COMPLETE** — final score and results screen; replay or return to the menu.
+5. **COMPLETE** — buzzer, final score with AUTO/TELEOP/TOWER breakdown, replay or return.
 
 Simplifications:
 
-- 72 FUEL pieces instead of the ~504 staged at a real event; scored pieces are recycled into
-  the neutral zone instead of being re-fed by human players.
+- 240 FUEL pieces instead of the ~504 staged at a real event (a browser budget), but the
+  staging ratios and positions mirror the field: 24 in each DEPOT, 24 in each OUTPOST chute and
+  192 in the neutral corral, 16 of which are preloaded. Scored pieces re-enter through the HUB
+  exits; missed pieces respawn in the neutral zone instead of being re-fed by human players.
+- The HUB opening is 1.06 m hexagonally; the simulator models it as a square rim of the same
+  nominal size so balls can rattle in and out through real Rapier colliders.
 - The player may drive during AUTO (real rules prohibit driver input during AUTO).
-- FUEL intake is automatic on contact; capacity depends on the selected robot (5–10). Held
-  pieces are visible in the hopper.
-- Firing uses a **shot solution**: if the robot is facing its own HUB within 8.5 m, the launch
-  velocity is computed as a ballistic arc into the top opening. Otherwise it fires straight
-  ahead with a fixed arc. The FUEL remains a real physics body that can hit the rim, robots
-  or the field.
-- Climbing is a stationary dock in the tower zone, not a rung-by-rung climbing mechanism.
-- No penalties, human players, outposts/chutes, AMP, co-opertition or ranking points.
+- Intake is automatic once a piece is in the front roller mouth; capacity is a robot property
+  (15–50). Held pieces are stacked in layers in the open hopper cage and shown as a fill bar.
+- Firing uses the **high-arc ballistic solution** described under [Shooting model](#shooting-model).
+  A turret can swing ±150°; everything else only has the ±0.18 rad hood gimbal. The FUEL
+  remains a real CCD-enabled physics body that can hit the rim, robots or the field.
+- Scoring detection uses the swept segment between two physics frames, so a fast shot cannot
+  tunnel through the opening between steps. Balls that fall inside the HUB are recycled.
+- Climbing is a stationary dock in the TOWER zone, not a rung-by-rung climbing mechanism.
+- Arena audio is synthesized (no FMS recordings): countdown beeps, a rising start cue, buzzer,
+  three bells, shift pop, steam whistle and climb chime. Audio can be muted with M.
+- No penalties, human players, human FUEL feeding, AMP, co-opertition or ranking points.
 
 ## AI opponent
 
-Blue Vector is a deterministic, rule-based bot driving the same balanced Vector robot as the
-player. It never writes positions or velocities; every decision ends in a drivetrain command.
+Blue Turret is a deterministic, rule-based bot driving the same Turret archetype as the player.
+It never writes positions or velocities; every decision ends in a drivetrain command.
 
 - **Sense → decide → drive.** High-level decisions run at 2–8 Hz depending on difficulty;
   steering is recomputed every 1/60 s fixed step. All tuning lives in `AI_TUNING`.
-- **States:** `collect` (nearest FUEL inside the search radius), `score` (drive to a firing spot,
-  align, fire), `climb` (leave for the TOWER with a difficulty-dependent time left in END GAME),
-  `roam` (no FUEL in range or own HUB inactive), `recover` (reverse out after 1.1 s without
-  progress).
+- **States:** `collect` (nearest FUEL inside the search radius), `score` (drive to a firing spot
+  ~4.2 m out, align, fire), `climb` (leave for the TOWER with a difficulty-dependent time left
+  in END GAME), `roam` (no FUEL in range or own HUB inactive), `recover` (reverse out after 1.1 s
+  without progress).
+- **Turret:** the launcher tracks the HUB while the chassis settles, so the bot can fire from
+  inside the 3.6–9 m band even when its heading is a little off.
 - **Hub awareness:** it will not waste FUEL on an inactive HUB; it keeps collecting or waits.
 - **Local avoidance:** steering blends away from HUB/TOWER radii and other robots on top of
   Rapier collisions.
@@ -164,16 +266,18 @@ src/
   App.tsx                 React shell, mode/robot selection, simulation lifecycle
   ui/                     HUD, start/pause/results screens (React, 10 Hz snapshots)
   sim/
-    Simulation.ts         Fixed-step loop, match integration, camera, snapshot bus
+    Simulation.ts         Fixed-step loop, match integration, countdown, camera, snapshot bus
+    presentation.ts       HUB light rules, match timeline and score breakdown helpers
     config.ts             Field/physics/camera constants, SI units
-    field.ts              Field meshes, markings, HUB geometry and static colliders
-    robot.ts              Robot entity: rigid body + controller + visual model
-    robotMesh.ts          Original low-poly placeholder robot geometry
-    drivetrain.ts         Acceleration-limited holonomic drive + yaw servo
-    fuel.ts               FUEL spawning, pickups, launch solution, hub detection
+    field.ts              Arena shell, stands, field elements, HUB lights and colliders
+    robot.ts              Robot entity: rigid body + controller + animated visual model
+    robotMesh.ts          Swerve/tank modules, hopper, intake and flywheel geometry
+    drivetrain.ts         Acceleration-limited holonomic drive + yaw servo + tank grip
+    ballistics.ts         Shared lob solution and scoring-band maths
+    fuel.ts               FUEL staging, front-roller intake, launch, swept hub scoring
     ai.ts                 Deterministic opponent state machine and difficulty tuning
     input.ts              Keyboard state and edge-triggered actions
-    scene.ts              Renderer, scene, camera, lights, disposal
+    scene.ts              Renderer, tone mapping, shadows, lights, disposal
   game/
     match.ts              Match lifecycle, clock, HUB shifts, scoring, outcome
     types.ts              Season-agnostic game definition schema
@@ -182,6 +286,7 @@ src/
   lib/
     format.ts             Clock/heading/speed formatting
     stats.ts              Local career statistics (localStorage, guarded)
+    audio.ts              Synthesized match cues (WebAudio, no assets)
 ```
 
 Key design decisions:
@@ -193,14 +298,22 @@ Key design decisions:
   explicit teleports.
 - **Traction model.** Chassis ground friction is suppressed with a Min combine rule; wheel
   traction is represented by the controller's acceleration limit. This avoids carpet friction
-  scrubbing the chassis and fighting the motors.
+  scrubbing the chassis and fighting the motors. Tank drive adds a lateral grip term and turn
+  scrub; releasing the sticks coasts at 55% of motor authority instead of stopping dead.
+- **Visuals follow the physics, not the other way round.** Swerve modules steer toward the
+  local velocity vector, wheels spin from measured speed, the chassis rolls under lateral load,
+  and the HUD consumes 10 Hz snapshots.
 - **Rules are data.** Match timing, HUB values, tower values, FUEL count and spawn zones live
   in `GameDefinition`; the lifecycle controller reads them rather than hardcoding REBUILT.
+- **FUEL is a swept projectile.** Rapier CCD plus a frame-to-frame segment test through the
+  HUB opening prevent fast shots from tunnelling; missed pieces that land inside are recycled.
+- **HUB lights are a rule, not decoration.** `presentation.ts` derives active, 3-second warning,
+  transition chase and off states from the match clock, and the field renders what it returns.
 - **React never runs per frame.** Snapshots are published at 10 Hz; rendering happens outside
   React. FUEL meshes use one shared geometry and material.
 - **Selection rebuilds once.** Robot and mode changes recreate the world from the same seed,
   which keeps match state unambiguous and costs one load on the start screen.
-- **Bounded simulation.** One player, at most one AI, 72 FUEL and sleeping ball bodies. AI
+- **Bounded simulation.** One player, at most one AI, 240 FUEL and sleeping ball bodies. AI
   decisions are rate-limited per difficulty and steering allocates nothing per step.
 
 ## Deployment
@@ -231,53 +344,130 @@ Third-party software licenses:
 Any future robot model must have a verified license and attribution before inclusion. When no
 suitable licensed model exists, the simulator keeps an original placeholder and labels it.
 
-## Testing performed (v0.5)
+## Research sources
+
+The arena dimensions, field markings, HUB light rules, FUEL staging and match presentation were
+checked against the 2026 REBUILT references below. They are readable community transcriptions of
+the official Game Manual; FIRST’s current manual and Team Updates remain authoritative.
+
+- [2026 Game Manual §5 — ARENA](https://www.frcmanual.com/2026/arena): field and GUARDRAIL
+dimensions, HUB opening and HUB lighting table, BUMP/TRENCH/DEPOT/TOWER/OUTPOST dimensions,
+FUEL staging, AprilTags and the FMS audio-cue table.
+- [2026 Game Manual §6 — Game Details](https://www.frcmanual.com/2026/game-details): AUTO,
+TRANSITION and SHIFT timing, HUB activity, FUEL and TOWER scoring.
+- [FIRST Playing Field resources](https://www.firstinspires.org/resources/library/frc/playing-field):
+official field drawings, CAD/STEP models and field tour videos.
+- [FIRST 2026 scoreboard and stream graphics](https://community.firstinspires.org/2026-scoreboard-and-live-stream-graphics):
+what the audience display shows (match preview, active-HUB indicator, shift progress, results).
+- [FIRST Fuel Counter Update](https://community.firstinspires.org/2026-fuel-counter-update): HUB
+processing time, FUEL returns into the field and the removal of the deflector plates.
+
+### Comparable simulators
+
+These were reviewed for presentation and mechanics, not copied:
+
+- [FRS season pages](https://frsim.com/) and the [developer's feature
+  overview](https://www.chiefdelphi.com/t/a-new-age-of-frc-sims-introducing-first-robotics-sim-unofficial/524544):
+  robot-specific models with stat bars, selectable driver-station cameras, ballistic game-piece
+  shots, accurate match timing and results breakdowns. The turret/driver-station/onboard cameras,
+  role-based robots and torn-down score screen follow that direction.
+- [FRC2026sim.com](https://www.frc2026sim.com/): a configurable strategy model with hopper
+  capacity, intake/shooting rates, accuracy and robot roles — the clearest support for treating
+  capacity and feed rate as robot-defining stats.
+- [REBUILD Simulator](https://rebuildsim.com/): browser multiplayer REBUILT driving game with a
+  roster of modeled team robots.
+- [xRC Simulator](https://xrcsimulator.org/rebuilt-released/) and
+  [MoSim](https://mosimulator.com/): downloadable REBUILT sims used for the match-flow and HUB
+  presentation comparison.
+
+### Robot capacity sources
+
+- [Team 900 build blog](https://www.chiefdelphi.com/t/frc-900-the-zebracorns-2026-build-blog-open-alliance/511177):
+  ~30 FUEL turret design.
+- [Team 2079 build thread](https://www.chiefdelphi.com/t/frc-2079-alarm-robotics-2026-rebuilt-build-thread/509762):
+  ~50 FUEL drum/dumper, ~8 FUEL/s.
+- [Team 3255 build thread](https://www.chiefdelphi.com/t/frc-3255-supernurds-2026-build-thread/510269?page=5):
+  ~40–50 FUEL.
+- [Team 1710 build thread](https://www.chiefdelphi.com/t/frc-team-1710-2026-build-thread-open-alliance/507939?page=4):
+  ~45 FUEL, up to 60 with a net.
+- [Max FUEL capacity discussion](https://www.chiefdelphi.com/t/max-fuel-that-a-robot-can-hold/510736)
+  and [Turret vs Big dumper](https://www.chiefdelphi.com/t/turret-vs-big-dumper/516220): the
+  30–60 range and the volume-vs-flexibility trade-off.
+
+## Testing performed (v0.8)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **26 tests passed**:
-  - formatting helpers,
-  - Rapier drivetrain acceleration, top speed, braking, strafe, yaw limit, wall collision and
-    tank no-strafe behaviour,
-  - match phases, HUB alternation, inactive-hub scoring, tower awards and win/loss/tie,
-  - FUEL intake, ballistic hub scoring and inactive-hub recycling using the real field colliders,
+- `npm test` — **51 tests passed**:
+  - formatting helpers;
+  - Rapier drivetrain acceleration, top speed, braking, coasting, strafe, yaw limit, wall
+    collision and tank no-strafe behaviour;
+  - match phases, HUB alternation, inactive-hub scoring, tower awards and win/loss/tie;
+  - the new presentation rules: match timeline, Shift 1 schedule, HUB light states (active,
+    3-second warning, transition chase, off), timeline progress and AUTO/TELEOP score split;
+  - FUEL intake, staged spawning, ballistic hub scoring and inactive-hub recycling using the
+    real field colliders, plus the staging rules (spawn-zone totals equal the piece count, two
+    layered DEPOT piles, two elevated OUTPOST chutes, preload capped by capacity) and the
+    staged layout (240 pieces, all inside the field, 24 chute pieces above the carpet, the
+    neutral band holding at least 192);
+  - the ballistics module: descending high-arc solutions inside the 80° hood, the too-close /
+    out-of-range verdicts, band bracketing and the faster-flywheel long-range case;
+  - the shooting model: a cold flywheel refuses to fire, spin-up reaches `shooterReady`, the
+    solved arc is a descending lob inside the 80° hood limit, distance and scoring band are
+    reported to the HUD, and facing away from the HUB is correctly flagged as unaligned;
+  - the turret: a chassis pointing 90° away still reports aligned and tracks the HUB with the
+    launcher while the HUB sits inside its travel;
+  - the HUB pass-through: a scored piece disappears from the field and is returned through an
+    exit, restoring the field count;
+  - the roster archetypes: Turret 30 / Dumper 50 / Sprinter 15, turret vs fixed launcher and the
+    dumper's higher feed rate, plus a 50-FUEL hopper filling to capacity and never beyond;
   - AI collection/scoring states, stuck recovery, end-game climb decision, difficulty switching
-    and refusal to shoot at an inactive HUB.
-- `npm run build` — passed.
-- Headless Chromium smoke check (Playwright, software WebGL), no console or page errors:
-  - each robot selection updates the HUD (Sparrow 5, Bulwark 10, Vector 8 FUEL) and the tank
-    label,
-  - practice hides the difficulty selector and the blue scoreboard; the run ends with
-    PRACTICE COMPLETE,
-  - challenge shows target 30, hides the blue scoreboard, and reports TARGET MISSED,
-  - AI match: the clock counts down, FUEL is collected, launched and scored, Blue Vector scores
-    and climbs, pause works, results show a win/loss outcome, Play Again resets clock and score,
-  - three completed matches are recorded in local statistics.
+    and refusal to shoot at an inactive HUB;
+  - server-rendered HUD, start, results, pause and loading screens (scoreboard test IDs, countdown,
+    warning lamp, match-flow explainer, role badge/turret readout and AUTO/TELEOP/TOWER
+    breakdown).
+
+A browser smoke test was not re-run in the environment used for v0.8. The arena geometry and
+robot meshes are exercised by the physics tests in Node (no WebGL), but the new lighting, shadows
+and HUD should still be spot-checked in a GPU-backed browser before release.
 
 ### Performance note
 
 The headless test environment uses SwiftShader (CPU rendering) and reports ~10–14 FPS at
 1280×800; this is **not** representative of a GPU-backed browser. The 60 FPS target has not
-been verified on real hardware. Physically the scene is small (one or two robots, 72 sphere
+been verified on real hardware. Physically the scene is small (one or two robots, 240 sphere
 bodies, static field), so rendering is expected to be the limiting factor.
 
-## Known limitations (v0.5)
+## Known limitations (v0.8)
 
-- One AI opponent on the balanced Vector spec; no defensive play, passing or alliance-level
-  strategy, and no robot-to-robot coordination.
-- The AI aims by rotating its chassis (no turret) and uses simple steering avoidance rather
-  than a full path planner.
+- One AI opponent on the Turret spec; no defensive play, passing or alliance-level strategy,
+  and no robot-to-robot coordination.
+- The AI drives to a fixed firing spot and uses simple steering avoidance rather than a full
+  path planner; it does not exploit the turret's full ±150° travel.
+- Hopper capacities are fixed per archetype (15/30/50); real robots used expandable hoppers and
+  nets that varied from match to match.
 - Robot selection swaps configuration only; there is no CAD-style builder and no licensed team
   robot model.
-- FUEL launch uses a gameplay shot solution rather than a flywheel/hood model.
-- Bumpers/chassis are simplified to one cuboid collider.
+- The shooter models a fixed exit speed, a spinning flywheel and a pitching hood. It does not
+  simulate individual ball compression, hood friction or rim rattle; the HUB opening is
+  approximated by a square rim with the same nominal 1.06 m span.
+- FUEL does not jam or stack realistically inside the hopper: held pieces are arranged in a
+  fixed grid so the count stays readable.
+- The FUEL count is scaled from 504 to 240 for browser performance. Staging positions, DEPOT
+  and chute piles and the neutral corral match the manual, but the density is lower.
+- Balls that leave the field are respawned in the neutral zone; there is no human-player
+  re-feeding through the OUTPOST, and the OUTPOST CORRAL is decorative.
+- Bumpers/chassis are simplified to one cuboid collider; the detailed robot mesh is visual only.
+- Arena geometry is an original stylized interpretation: no official CAD, textures or logos,
+  static stands instead of an animated crowd, and no referee/FMS electronics.
 - Camera can pass through the alliance wall when reversing near a wall.
 - Statistics are local to one browser; there is no account, leaderboard or cloud sync.
 - Only the REBUILT game is configured; adding another season requires a new `GameDefinition`
   and a matching scoring-rule implementation in the lifecycle controller.
 - Rapier's inlined WASM makes the initial JS bundle large (~1.9 MB gzipped); it is a static,
-  cacheable asset.
-- No sound or input remapping yet.
+  cacheable asset. Shadow maps add GPU cost, so low-end devices may need a quality toggle.
+- Arena audio is synthesized and only approximates the FMS cue character; there is no input
+  remapping yet.
 
 ## Roadmap
 
@@ -286,4 +476,12 @@ bodies, static field), so rendering is expected to be the limiting factor.
 - **v0.3** ✅ Deterministic AI opponent with difficulty levels.
 - **v0.4** ✅ Three selectable robots with distinct drivetrains, mass and hopper capacities.
 - **v0.5** ✅ Practice, scoring challenge, AI match, and local career statistics.
+- **v0.6** ✅ Detailed arena and robot presentation, HUB light rules, improved handling and
+  FUEL physics, match countdown/cues, broadcast HUD and score breakdowns.
+- **v0.7** ✅ Flywheel spin-up with physical lob shots, painted scoring bands and range/aim
+  feedback, real staging (DEPOT piles, OUTPOST chutes, neutral corral), front-roller intake,
+  match preloads, chase / driver-station / onboard cameras and an animated shooter hood.
+- **v0.8** ✅ Turret / dumper / cycler archetypes with 30 / 50 / 15 FUEL hoppers and independent
+  turret aiming, pass-through HUB that returns scored FUEL through its exits, and role-aware HUD
+  and selection screens.
 - **Multiplayer** after single-player is stable; architecture proposal only, not implemented.

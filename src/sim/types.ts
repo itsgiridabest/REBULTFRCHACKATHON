@@ -1,4 +1,10 @@
 import type { GameDefinition } from '../game/types'
+import type {
+  HubLightState,
+  ScoreBreakdown,
+  TimelineProgress,
+  TimelineSegment,
+} from './presentation'
 import { FIELD } from './config'
 
 export type TeamId = 'red' | 'blue'
@@ -19,6 +25,8 @@ export interface RobotSpec {
   id: string
   name: string
   teamLabel: string
+  /** Short role tag: DUMPER, TURRET, CYCLER. */
+  role: string
   drivetrain: DrivetrainKind
   description: string
   maxSpeedMs: number
@@ -31,6 +39,16 @@ export interface RobotSpec {
   massKg: number
   /** FUEL pieces this robot can hold at once. */
   fuelCapacity: number
+  /** Seconds to spin the shooter flywheel from rest to full speed. */
+  shooterSpinUpS: number
+  /** FUEL exit speed at full flywheel speed (m/s). */
+  shooterExitSpeedMs: number
+  /** Seconds between FUEL leaving the launcher (feed rate = 1 / this). */
+  shotIntervalS: number
+  /** True when the launcher rotates independently of the chassis. */
+  turret: boolean
+  /** Turret travel either side of straight ahead, in radians. */
+  turretHalfRangeRad: number
   chassisColor: number
   accentColor: number
   /** Optional licensed GLB model, loaded lazily. Never shipped by default. */
@@ -38,6 +56,29 @@ export interface RobotSpec {
 }
 
 export type SimStatus = 'loading' | 'ready' | 'running' | 'paused' | 'finished'
+
+/** Live readout of the shooter, mirroring the hood/flywheel on a real robot. */
+export type ShotZone = 'close' | 'good' | 'far'
+
+export interface ShotStatus {
+  /** Normalized flywheel speed, 0 (stopped) to 1 (full speed). */
+  rpm: number
+  /** Distance from the robot to its own HUB. */
+  distanceM: number
+  /** Whether the chassis is pointed at the HUB within the hood's gimbal range. */
+  aligned: boolean
+  zone: ShotZone
+  aimErrorRad: number
+  exitSpeedMs: number
+  angleDeg: number
+  /** Closest distance with a scoring arc at full flywheel speed. */
+  minRangeM: number
+  /** Furthest distance with a scoring arc at full flywheel speed. */
+  maxRangeM: number
+}
+
+/** Camera presets: chase, driver station and onboard (robot's-eye). */
+export type CameraMode = 'chase' | 'driver' | 'onboard'
 
 export type GameMode = 'practice' | 'challenge' | 'match'
 
@@ -62,14 +103,15 @@ export const MODE_INFO: Record<GameMode, ModeInfo> = {
   challenge: {
     id: 'challenge',
     label: 'CHALLENGE',
-    blurb: 'Solo timed run. Hit the score target before the buzzer.',
+    blurb: 'Solo timed run. Hit the 100-point target before the buzzer.',
     needsOpponent: false,
-    targetScore: 30,
+    // Roughly the ENERGIZED ranking-point threshold from the real game.
+    targetScore: 100,
   },
   match: {
     id: 'match',
     label: 'AI MATCH',
-    blurb: 'Full 1v1 against Blue Vector. Highest score wins.',
+    blurb: 'Full 1v1 against Blue Turret. Highest score wins.',
     needsOpponent: true,
     targetScore: null,
   },
@@ -95,13 +137,20 @@ export interface HubState {
 
 export interface Snapshot {
   status: SimStatus
+  /** Seconds left in the pre-match countdown (0 once the match is live). */
+  introRemaining: number
   estop: boolean
+  muted: boolean
   speedMs: number
   headingDeg: number
   x: number
   z: number
   robotName: string
   robotId: string
+  robotRole: string
+  hasTurret: boolean
+  /** Turret angle relative to the chassis, in degrees. */
+  turretDeg: number
   team: TeamId
   timeLabel: string
   phase: MatchPhase
@@ -113,6 +162,14 @@ export interface Snapshot {
   held: number
   capacity: number
   hubActive: HubState
+  hubLights: Record<TeamId, HubLightState>
+  autoWinner: TeamId
+  shiftSchedule: TeamId[]
+  shiftIndex: number
+  timeline: TimelineSegment[]
+  timelineProgress: TimelineProgress
+  breakdown: Record<TeamId, ScoreBreakdown>
+  fuelOnField: number
   mode: GameMode
   modeLabel: string
   message: string
@@ -121,6 +178,8 @@ export interface Snapshot {
   aiCount: number
   difficulty: string
   climbProgress: number
+  shooter: ShotStatus
+  cameraMode: CameraMode
   fps: number
   gameName: string
   game: GameDefinition

@@ -1,0 +1,227 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { REBUILT } from '../game/rebuilt'
+import { MatchController } from '../game/match'
+import {
+  hubLightState,
+  scoreBreakdown,
+  shiftSchedule,
+  timelineFor,
+  timelineProgress,
+} from '../sim/presentation'
+import type { Snapshot } from '../sim/types'
+import { Hud } from './Hud'
+import { LoadingScreen, PauseScreen, ResultsScreen, StartScreen } from './Screens'
+
+function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  const match = new MatchController(REBUILT, true)
+  match.start()
+  const autoWinner = match.autoWinnerTeam
+  const base: Snapshot = {
+    status: 'ready',
+    introRemaining: 0,
+    estop: false,
+    muted: false,
+    speedMs: 0,
+    headingDeg: 90,
+    x: -5.35,
+    z: -2.85,
+    robotName: 'Turret',
+    robotId: 'turret-swerve',
+    robotRole: 'TURRET',
+    hasTurret: true,
+    turretDeg: 12,
+    team: 'red',
+    timeLabel: '2:40',
+    phase: 'auto',
+    phaseLabel: 'AUTO',
+    redScore: 0,
+    blueScore: 0,
+    redFuel: 0,
+    blueFuel: 0,
+    held: 0,
+    capacity: 30,
+    hubActive: { red: true, blue: true },
+    hubLights: {
+      red: hubLightState('auto', 20, 'red', true, autoWinner),
+      blue: hubLightState('auto', 20, 'blue', true, autoWinner),
+    },
+    autoWinner,
+    shiftSchedule: shiftSchedule(autoWinner),
+    shiftIndex: -1,
+    timeline: timelineFor(REBUILT, autoWinner),
+    timelineProgress: timelineProgress(REBUILT, 'auto', 20, autoWinner),
+    breakdown: {
+      red: scoreBreakdown(REBUILT, 0, 0, 0),
+      blue: scoreBreakdown(REBUILT, 0, 0, 0),
+    },
+    fuelOnField: 240,
+    mode: 'match',
+    modeLabel: 'AI MATCH',
+    message: 'FIELD READY',
+    messageTone: 'info',
+    outcome: 'in-progress',
+    aiCount: 1,
+    difficulty: 'NORMAL',
+    climbProgress: 0,
+    shooter: {
+      rpm: 0.55,
+      distanceM: 2.76,
+      aligned: true,
+      zone: 'good',
+      aimErrorRad: 0.04,
+      exitSpeedMs: 8.1,
+      angleDeg: 31,
+      minRangeM: 2.9,
+      maxRangeM: 7.8,
+    },
+    cameraMode: 'chase',
+    fps: 60,
+    gameName: 'REBUILT',
+    game: REBUILT,
+    scoreLimit: 0,
+    autoFuel: { red: 0, blue: 0 },
+    towerPoints: { red: 0, blue: 0 },
+    opponentPresent: true,
+    stats: {
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      ties: 0,
+      bestScore: 0,
+      bestChallengeScore: 0,
+    },
+  }
+  return { ...base, ...overrides }
+}
+
+const noop = () => undefined
+
+describe('HUD and screens render', () => {
+  it('renders the live HUD with scoreboard, timeline and telemetry', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Hud, { snapshot: snapshot({ status: 'running' }) }),
+    )
+    expect(markup).toContain('data-testid="red-score"')
+    expect(markup).toContain('data-testid="clock"')
+    expect(markup).toContain('data-testid="speed"')
+    expect(markup).toContain('shift-rail')
+    expect(markup).toContain('RED HUB')
+    expect(markup).toContain('BLUE HUB')
+    expect(markup).toContain('TURRET')
+    expect(markup).toContain('role-chip')
+    expect(markup).toContain('data-testid="shot-feed"')
+  })
+
+  it('renders live shooter telemetry and the camera preset', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          status: 'running',
+          cameraMode: 'onboard',
+          shooter: {
+            rpm: 1,
+            distanceM: 4.2,
+            aligned: false,
+            zone: 'far',
+            aimErrorRad: 0.9,
+            exitSpeedMs: 9.5,
+            angleDeg: 72,
+            minRangeM: 2.9,
+            maxRangeM: 7.8,
+          },
+        }),
+      }),
+    )
+    expect(markup).toContain('data-testid="shooter"')
+    expect(markup).toContain('data-testid="shooter-rpm"')
+    expect(markup).toContain('100% FLYWHEEL')
+    expect(markup).toContain('TURN TO HUB')
+    expect(markup).toContain('TOO FAR')
+    expect(markup).toContain('CAM ONBOARD')
+    expect(markup).toContain('data-testid="shot-band"')
+    expect(markup).toContain('BAND 2.9–7.8 m')
+  })
+
+  it('renders the field-ready countdown and the warning lamp state', () => {
+    const countdown = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({ status: 'running', introRemaining: 2 }),
+      }),
+    )
+    expect(countdown).toContain('data-testid="countdown"')
+    expect(countdown).toContain('FIELD READY')
+
+    const warning = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          status: 'running',
+          phase: 'shift2',
+          phaseLabel: 'SHIFT 2',
+          hubLights: { red: 'warning', blue: 'off' },
+          hubActive: { red: true, blue: false },
+        }),
+      }),
+    )
+    expect(warning).toContain('lamp-warning')
+    expect(warning).toContain('CLOSING')
+  })
+
+  it('renders the start screen with the researched match flow', () => {
+    const markup = renderToStaticMarkup(
+      createElement(StartScreen, {
+        snapshot: snapshot(),
+        onStart: noop,
+        mode: 'match',
+        onMode: noop,
+        robotId: 'turret-swerve',
+        onRobot: noop,
+        difficulty: 'normal',
+        onDifficulty: noop,
+      }),
+    )
+    expect(markup).toContain('HOW A MATCH RUNS')
+    expect(markup).toContain('AUTONOMOUS')
+    expect(markup).toContain('TRANSITION')
+    expect(markup).toContain('ALLIANCE SHIFTS')
+    expect(markup).toContain('END GAME')
+    expect(markup).toContain('STAGING')
+    expect(markup).toContain('24 FUEL start in each DEPOT')
+    expect(markup).toContain('data-testid="start-match"')
+  })
+
+  it('renders the results breakdown for a finished match', () => {
+    const finished = snapshot({
+      status: 'finished',
+      phase: 'complete',
+      phaseLabel: 'COMPLETE',
+      outcome: 'win',
+      redScore: 46,
+      blueScore: 31,
+      redFuel: 26,
+      blueFuel: 21,
+      breakdown: {
+        red: scoreBreakdown(REBUILT, 26, 9, 20),
+        blue: scoreBreakdown(REBUILT, 21, 6, 10),
+      },
+      hubLights: { red: 'off', blue: 'off' },
+    })
+    const markup = renderToStaticMarkup(
+      createElement(ResultsScreen, { snapshot: finished, onRestart: noop, onMenu: noop }),
+    )
+    expect(markup).toContain('data-testid="result-headline"')
+    expect(markup).toContain('VICTORY')
+    expect(markup).toContain('data-testid="results-score"')
+    expect(markup).toContain('AUTO FUEL')
+    expect(markup).toContain('TELEOP FUEL')
+    expect(markup).toContain('TOWER')
+  })
+
+  it('renders loading and pause screens without a snapshot', () => {
+    expect(renderToStaticMarkup(createElement(LoadingScreen))).toContain('SPINNING UP THE ARENA')
+    expect(
+      renderToStaticMarkup(createElement(PauseScreen, { onResume: noop, onReset: noop })),
+    ).toContain('PAUSED')
+  })
+})

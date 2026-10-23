@@ -17,25 +17,51 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.setSize(canvas.clientWidth || 1, canvas.clientHeight || 1, false)
   renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.08
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x0b1016)
+  scene.background = new THREE.Color(0x070b10)
+  scene.fog = new THREE.Fog(0x070b10, 23, 46)
 
   const camera = new THREE.PerspectiveCamera(
-    55,
+    54,
     (canvas.clientWidth || 1) / (canvas.clientHeight || 1),
     0.1,
     120,
   )
   camera.position.set(-9, 6, 7)
 
-  scene.add(new THREE.HemisphereLight(0xdff1ff, 0x1d2a1f, 1.35))
-  const sun = new THREE.DirectionalLight(0xffffff, 1.9)
-  sun.position.set(6, 14, 9)
+  // Arena ambience: cool bounce from the stands, warm key from the truss.
+  scene.add(new THREE.HemisphereLight(0xb8dcff, 0x1c2420, 0.75))
+  scene.add(new THREE.AmbientLight(0x6f8296, 0.22))
+
+  const sun = new THREE.DirectionalLight(0xfff1dd, 2.5)
+  sun.position.set(6.5, 16, 7.5)
+  sun.target.position.set(0, 0, 0)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.camera.left = -12
+  sun.shadow.camera.right = 12
+  sun.shadow.camera.top = 10
+  sun.shadow.camera.bottom = -10
+  sun.shadow.camera.near = 1
+  sun.shadow.camera.far = 34
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = 0.022
+  sun.shadow.radius = 2.5
   scene.add(sun)
-  const fill = new THREE.DirectionalLight(0x9fc8ff, 0.5)
-  fill.position.set(-8, 7, -6)
+  scene.add(sun.target)
+
+  const fill = new THREE.DirectionalLight(0x9fc8ff, 0.65)
+  fill.position.set(-9, 8, -8)
   scene.add(fill)
+
+  const rim = new THREE.DirectionalLight(0x8fe3ff, 0.4)
+  rim.position.set(0, 5, 12)
+  scene.add(rim)
 
   const resize = (width: number, height: number) => {
     if (width === 0 || height === 0) return

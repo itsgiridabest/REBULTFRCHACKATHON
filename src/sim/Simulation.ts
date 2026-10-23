@@ -5,7 +5,8 @@ import { MatchController } from '../game/match'
 import type { FieldElement, GameDefinition } from '../game/types'
 import { getRobotSpec, DEFAULT_ROBOT_ID, AI_ROBOT_SPEC } from '../robots/specs'
 import { formatClock, formatHeading } from '../lib/format'
-import { CAMERA, PHYSICS } from './config'
+import { CAMERA, FIELD, PHYSICS } from './config'
+import { openingRise, shootingBand } from './ballistics'
 import { buildField, type FieldBuild } from './field'
 import { createScene, type SceneBundle } from './scene'
 import { InputController } from './input'
@@ -13,13 +14,25 @@ import { Robot } from './robot'
 import { FuelManager } from './fuel'
 import { AiController, AI_TUNING, type AiDifficulty, type AiWorld } from './ai'
 import { loadStats, recordMatch } from '../lib/stats'
+import { MatchAudio } from '../lib/audio'
+import {
+  hubLightState,
+  scoreBreakdown,
+  shiftIndex,
+  shiftSchedule,
+  timelineFor,
+  timelineProgress,
+  type HubLightState,
+} from './presentation'
 import {
   MODE_INFO,
+  type CameraMode,
   type GameMode,
   type MatchPhase,
   type MatchStatsView,
   type SimCallbacks,
   type Snapshot,
+  type TeamId,
 } from './types'
 
 interface AiUnit {
@@ -35,7 +48,7 @@ export interface SimulationOptions {
 
 const START_MESSAGE: Record<GameMode, string> = {
   practice: 'PRACTICE — free run. Press F to launch FUEL into your HUB.',
-  challenge: 'CHALLENGE — score 30 points before the buzzer.',
+  challenge: 'CHALLENGE — score 100 points before the buzzer.',
   match: 'AUTO PERIOD — collect FUEL and score in your HUB.',
 }
 
@@ -62,11 +75,21 @@ export class Simulation {
   private readonly aiWorld: AiWorld
   private readonly towers = new Map<string, FieldElement>()
   private readonly mode: GameMode
+  private readonly audio = new MatchAudio()
   private stats: MatchStatsView
   private recorded = false
   private difficulty: AiDifficulty = 'normal'
+  private cameraMode: CameraMode = 'chase'
+  private static readonly CAMERA_MODES: CameraMode[] = ['chase', 'driver', 'onboard']
+  private static readonly CAMERA_LABELS: Record<CameraMode, string> = {
+    chase: 'Chase camera',
+    driver: 'Driver station camera',
+    onboard: 'Onboard camera',
+  }
 
   private status: Snapshot['status'] = 'ready'
+  private introRemaining = 0
+  private elapsed = 0
   private raf = 0
   private lastTimeMs = 0
   private accumulator = 0
@@ -77,7 +100,7 @@ export class Simulation {
   private fpsAccumulator = 0
   private fpsFrames = 0
   private lastPhase: MatchPhase = 'none'
-  private readonly lastHubActive = { red: true, blue: true }
+  private readonly lastHubLight: Record<TeamId, HubLightState> = { red: 'off', blue: 'off' }
   private message: { text: string; tone: Snapshot['messageTone']; until: number } = {
     text: INITIAL_MESSAGE,
     tone: 'info',
@@ -131,10 +154,16 @@ export class Simulation {
     const world = new RAPIER.World({ x: 0, y: -PHYSICS.gravity, z: 0 })
     world.timestep = PHYSICS.fixedStepS
     const game = REBUILT
-    const field = buildField(world, sceneBundle.scene, game)
+    const rise = openingRise(game.hub.openingHeightM)
+    const spec = getRobotSpec(options.robotId ?? DEFAULT_ROBOT_ID)
+    const field = buildField(world, sceneBundle.scene, game, {
+      shootingBands: {
+        red: shootingBand(spec.shooterExitSpeedMs, rise),
+        blue: shootingBand(AI_ROBOT_SPEC.shooterExitSpeedMs, rise),
+      },
+    })
     const mode = options.mode ?? 'match'
     const difficulty = options.difficulty ?? 'normal'
-    const spec = getRobotSpec(options.robotId ?? DEFAULT_ROBOT_ID)
     const player = new Robot(world, sceneBundle.scene, spec, 'red', game.starts.red)
     const hasOpponent = MODE_INFO[mode].needsOpponent
     const aiRobot = hasOpponent
@@ -151,6 +180,8 @@ export class Simulation {
       onScore: (team) => {
         const points = match.scoreFuel(team)
         if (points > 0) {
+          field.pulseHub(team)
+          simulation?.audio.play('score')
           simulation?.notify(
             `FUEL SCORED +${points} — ${team.toUpperCase()} ALLIANCE`,
             'good',
@@ -165,6 +196,9 @@ export class Simulation {
           'warn',
           2.4,
         )
+      },
+      onCollect: (team) => {
+        if (team === player.team) simulation?.audio.play('collect')
       },
     })
 
@@ -220,6 +254,7 @@ export class Simulation {
     const rawDelta = (now - this.lastTimeMs) / 1000
     this.lastTimeMs = now
     const delta = Math.min(0.1, Math.max(0, rawDelta))
+    this.elapsed += delta
     this.handleActions()
 
     if (this.status === 'running') {
@@ -233,7 +268,13 @@ export class Simulation {
       if (steps === PHYSICS.maxSubSteps) this.accumulator = 0
     }
 
-    for (const robot of this.robots) robot.syncMesh()
+    // Hood pitch follows the solved shot so the mechanism matches the physics.
+    for (const robot of this.robots) {
+      const shot = this.fuel.shotStatus(robot)
+      robot.shooterAngleRad = (shot.angleDeg * Math.PI) / 180
+      robot.syncMesh(delta)
+    }
+    this.field.update(delta, this.elapsed)
     this.updateCamera(delta)
     this.sceneBundle.renderer.render(this.sceneBundle.scene, this.sceneBundle.camera)
 
@@ -253,10 +294,36 @@ export class Simulation {
   }
 
   private stepFixed(dt: number): void {
+    // Pre-match countdown: robots are parked and the clock waits for the start.
+    if (this.introRemaining > 0) {
+      const before = this.introRemaining
+      this.introRemaining = Math.max(0, this.introRemaining - dt)
+      for (const robot of this.robots) {
+        robot.setCommand({ forward: 0, strafe: 0, omega: 0 })
+        robot.step(dt)
+      }
+      this.world.step()
+      this.fuel.update(dt, [])
+      const beepBefore = Math.ceil(before)
+      const beepAfter = Math.ceil(this.introRemaining)
+      if (beepAfter < beepBefore && beepAfter > 0) this.audio.play('countdown')
+      if (this.introRemaining <= 0) {
+        this.match.start()
+        this.lastPhase = 'auto'
+        this.audio.play('autoStart')
+        this.syncHubLights(true)
+        this.notify(START_MESSAGE[this.mode], this.mode === 'match' ? 'good' : 'info', 3)
+      }
+      return
+    }
+
+    // Flywheels spin up while the trigger is held, so a shot needs a warm wheel.
+    this.player.updateMechanism(dt, this.input.isDown('KeyF'))
     if (this.input.isDown('KeyF')) this.fuel.tryLaunch(this.player)
 
     for (const unit of this.aiUnits) {
       unit.brain.update(dt, this.aiWorld)
+      unit.robot.updateMechanism(dt, unit.brain.wantsSpin())
       if (unit.brain.wantsLaunch()) {
         this.fuel.tryLaunch(unit.robot)
         unit.brain.clearLaunch()
@@ -278,16 +345,28 @@ export class Simulation {
     if (this.match.complete && this.status === 'running') {
       this.status = 'finished'
       this.player.setCommand({ forward: 0, strafe: 0, omega: 0 })
+      this.audio.play('buzzer')
       this.recordResult()
     }
   }
 
   private syncHubLights(force = false): void {
     for (const team of ['red', 'blue'] as const) {
-      const active = this.match.activeHub[team]
-      if (force || active !== this.lastHubActive[team]) {
-        this.lastHubActive[team] = active
-        this.field.setHubActive(team, active)
+      const state = hubLightState(
+        this.match.phase,
+        this.match.timeRemaining,
+        team,
+        this.match.activeHub[team],
+        this.match.autoWinnerTeam,
+      )
+      if (!force && state === this.lastHubLight[team]) continue
+      const previous = this.lastHubLight[team]
+      this.lastHubLight[team] = state
+      this.field.setHubState(team, state)
+      if (state === 'warning' && previous !== 'warning') {
+        this.notify(`${team.toUpperCase()} HUB DEACTIVATES IN 3 SECONDS`, 'warn', 2.6)
+      } else if (state === 'chase' && previous !== 'chase') {
+        this.notify(`${team.toUpperCase()} HUB WILL GO INACTIVE IN SHIFT 1`, 'warn', 3)
       }
     }
   }
@@ -298,19 +377,22 @@ export class Simulation {
     const hub = this.match.activeHub
     switch (this.match.phase) {
       case 'transition':
-        this.notify('AUTO COMPLETE — both HUBs active for the transition shift.', 'info', 3)
+        this.audio.play('autoEnd')
+        this.notify('AUTO COMPLETE — TRANSITION SHIFT. BOTH HUBS ACTIVE.', 'info', 3)
         break
       case 'shift1':
       case 'shift2':
       case 'shift3':
       case 'shift4': {
         const active = hub.red ? 'RED' : 'BLUE'
+        this.audio.play('shift')
         this.notify(`${this.match.phaseLabel()} — ${active} HUB ACTIVE`, 'info', 2.6)
         break
       }
       case 'endgame':
+        this.audio.play('whistle')
         this.notify(
-          'END GAME — both HUBs active. Hold in your TOWER zone to climb!',
+          'END GAME — BOTH HUBS ACTIVE. HOLD IN YOUR TOWER ZONE TO CLIMB.',
           'warn',
           4,
         )
@@ -343,6 +425,8 @@ export class Simulation {
         const points = this.match.awardClimb(robot.team)
         robot.climbProgress = 0
         if (points > 0) {
+          this.field.pulseHub(robot.team)
+          this.audio.play('climb')
           this.notify(
             `${robot.team.toUpperCase()} TOWER CLIMB +${points}`,
             'good',
@@ -365,27 +449,82 @@ export class Simulation {
       this.field.setGridVisible(this.gridVisible)
       this.notify(this.gridVisible ? 'Development grid on' : 'Development grid off')
     }
+    if (this.input.consume('KeyC')) this.cycleCamera()
+    if (this.input.consume('KeyM')) {
+      const muted = this.audio.toggleMuted()
+      this.notify(muted ? 'Arena audio muted' : 'Arena audio on', 'info', 1.6)
+    }
   }
 
-  private gridVisible = true
+  private gridVisible = false
+
+  private cycleCamera(): void {
+    const modes = Simulation.CAMERA_MODES
+    const index = modes.indexOf(this.cameraMode)
+    this.cameraMode = modes[(index + 1) % modes.length] ?? 'chase'
+    this.updateCamera(1, true)
+    this.notify(`${Simulation.CAMERA_LABELS[this.cameraMode]} — C to cycle`, 'info', 2)
+  }
 
   private updateCamera(delta: number, snap = false): void {
     const pose = this.player.getPose()
+    const velocity = this.player.body.linvel()
     const camera = this.sceneBundle.camera
-    this.desiredCamera.set(
-      pose.x - Math.sin(pose.yaw) * CAMERA.distanceM,
-      CAMERA.heightM,
-      pose.z - Math.cos(pose.yaw) * CAMERA.distanceM,
-    )
-    this.desiredLookAt.set(pose.x, CAMERA.lookAtHeightM, pose.z)
+    const speed = Math.hypot(velocity.x, velocity.z)
+    let smoothing: number = CAMERA.smoothing
+    let desiredFov: number = CAMERA.fovDeg + Math.min(CAMERA.speedFovDeg, speed * 0.9)
+
+    if (this.cameraMode === 'driver') {
+      // Fixed seat behind the red alliance wall: the view a drive coach gets.
+      this.desiredCamera.set(-FIELD.lengthM / 2 - 1.35, 1.72, 0)
+      this.desiredLookAt.set(pose.x, 0.55, pose.z)
+      smoothing = 3.2
+      desiredFov = 52
+    } else if (this.cameraMode === 'onboard') {
+      const forwardX = Math.sin(pose.yaw)
+      const forwardZ = Math.cos(pose.yaw)
+      this.desiredCamera.set(pose.x + forwardX * 0.16, 1.02, pose.z + forwardZ * 0.16)
+      // Look down the field ahead of the bumper and lead with current speed.
+      const lead = 5.5 + speed * 0.5
+      this.desiredLookAt.set(
+        pose.x + forwardX * lead + velocity.x * 0.12,
+        0.62,
+        pose.z + forwardZ * lead + velocity.z * 0.12,
+      )
+      smoothing = 9
+      desiredFov = 68 + Math.min(6, speed)
+    } else {
+      const pullback = Math.min(1.25, speed * CAMERA.speedPullbackM)
+      const distance = CAMERA.distanceM + pullback
+      this.desiredCamera.set(
+        pose.x - Math.sin(pose.yaw) * distance,
+        CAMERA.heightM + pullback * 0.35,
+        pose.z - Math.cos(pose.yaw) * distance,
+      )
+      // Lead the robot by a fraction of its velocity so strafing reads clearly.
+      this.desiredLookAt.set(
+        pose.x + velocity.x * CAMERA.lookAheadS,
+        CAMERA.lookAtHeightM,
+        pose.z + velocity.z * CAMERA.lookAheadS,
+      )
+    }
+
     if (snap || !this.cameraInitialized) {
       camera.position.copy(this.desiredCamera)
       this.lookAt.copy(this.desiredLookAt)
+      camera.fov = desiredFov
+      camera.updateProjectionMatrix()
       this.cameraInitialized = true
     } else {
-      const alpha = 1 - Math.exp(-CAMERA.smoothing * delta)
+      const alpha = 1 - Math.exp(-smoothing * delta)
       camera.position.lerp(this.desiredCamera, alpha)
       this.lookAt.lerp(this.desiredLookAt, alpha)
+      const fovAlpha = 1 - Math.exp(-7 * delta)
+      const nextFov = camera.fov + (desiredFov - camera.fov) * fovAlpha
+      if (Math.abs(nextFov - camera.fov) > 0.005) {
+        camera.fov = nextFov
+        camera.updateProjectionMatrix()
+      }
     }
     camera.lookAt(this.lookAt)
   }
@@ -427,16 +566,24 @@ export class Simulation {
   start(): void {
     if (this.disposed) return
     this.recorded = false
+    this.audio.unlock()
     for (const robot of this.robots) this.fuel.releaseHeld(robot)
     this.fuel.reset()
     for (const robot of this.robots) robot.reset(this.game.starts[robot.team])
     for (const unit of this.aiUnits) unit.brain.reset()
-    this.match.start()
-    this.lastPhase = 'auto'
+    this.match.reset()
+    // Match preloads: FUEL staged in the hopper before the clock starts.
+    const preload = Math.min(this.game.piece.preload, this.player.spec.fuelCapacity)
+    for (const robot of this.robots) {
+      this.fuel.preload(robot, Math.min(preload, robot.spec.fuelCapacity))
+    }
+    this.introRemaining = 3
+    this.lastPhase = 'none'
     this.status = 'running'
     this.syncHubLights(true)
     this.updateCamera(1, true)
-    this.notify(START_MESSAGE[this.mode], this.mode === 'match' ? 'good' : 'info', 3)
+    this.audio.play('countdown')
+    this.notify(`FIELD READY — ${MODE_INFO[this.mode].label}`, 'info', 3)
     this.emit()
   }
 
@@ -452,6 +599,7 @@ export class Simulation {
     this.fuel.reset()
     for (const unit of this.aiUnits) unit.brain.reset()
     this.match.reset()
+    this.introRemaining = 0
     this.lastPhase = 'none'
     this.status = 'ready'
     this.syncHubLights(true)
@@ -484,6 +632,7 @@ export class Simulation {
     if (this.status !== 'running' && this.status !== 'paused') return
     this.player.estop = !this.player.estop
     if (this.player.estop) {
+      this.audio.play('estop')
       this.notify('E-STOP engaged. Press Space to release.', 'warn')
     } else {
       this.notify('E-STOP released.', 'good')
@@ -514,15 +663,25 @@ export class Simulation {
     }
     const pose = this.player.getPose()
     const match = this.match
+    const autoWinner = match.autoWinnerTeam
+    const hubLights: Record<TeamId, HubLightState> = {
+      red: hubLightState(match.phase, match.timeRemaining, 'red', match.activeHub.red, autoWinner),
+      blue: hubLightState(match.phase, match.timeRemaining, 'blue', match.activeHub.blue, autoWinner),
+    }
     const snapshot: Snapshot = {
       status: this.status,
+      introRemaining: this.introRemaining,
       estop: this.player.estop,
+      muted: this.audio.muted,
       speedMs: pose.speedMs,
       headingDeg: formatHeading(pose.yaw),
       x: pose.x,
       z: pose.z,
       robotName: this.player.spec.name,
       robotId: this.player.spec.id,
+      robotRole: this.player.spec.role,
+      hasTurret: this.player.spec.turret,
+      turretDeg: Math.round((this.player.turretYaw * 180) / Math.PI),
       team: this.player.team,
       timeLabel: formatClock(match.timeRemaining),
       phase: match.phase,
@@ -534,6 +693,22 @@ export class Simulation {
       held: this.player.heldFuel,
       capacity: this.player.spec.fuelCapacity,
       hubActive: { ...match.activeHub },
+      hubLights,
+      autoWinner,
+      shiftSchedule: shiftSchedule(autoWinner),
+      shiftIndex: shiftIndex(match.phase),
+      timeline: timelineFor(this.game, autoWinner),
+      timelineProgress: timelineProgress(
+        this.game,
+        match.phase,
+        match.timeRemaining,
+        autoWinner,
+      ),
+      breakdown: {
+        red: scoreBreakdown(this.game, match.fuelCounts.red, match.autoFuel.red, match.towerPoints.red),
+        blue: scoreBreakdown(this.game, match.fuelCounts.blue, match.autoFuel.blue, match.towerPoints.blue),
+      },
+      fuelOnField: this.fuel.availableCount(),
       mode: this.mode,
       modeLabel: MODE_INFO[this.mode].label,
       message: this.message.text,
@@ -545,6 +720,8 @@ export class Simulation {
         this.game.tower.climbHoldS > 0
           ? Math.min(1, this.player.climbProgress / this.game.tower.climbHoldS)
           : 0,
+      shooter: this.fuel.shotStatus(this.player),
+      cameraMode: this.cameraMode,
       fps: this.fps,
       gameName: this.game.name,
       game: this.game,
@@ -588,6 +765,7 @@ export class Simulation {
     for (const robot of this.robots) robot.dispose(this.world)
     this.field.dispose()
     this.sceneBundle.dispose()
+    this.audio.dispose()
     this.world.free()
     if (import.meta.env.DEV) {
       const globalWindow = window as unknown as { __FRC_SIM__?: Simulation }

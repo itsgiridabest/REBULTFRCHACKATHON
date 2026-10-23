@@ -17,6 +17,8 @@ export interface AiRobotLike {
   readonly team: TeamId
   readonly fuelCapacity: number
   heldFuel: number
+  /** Normalized flywheel speed; absent in lightweight test doubles. */
+  shooterRpm?: number
   getPose(): RobotPose
   setCommand(command: DriveCommand): void
 }
@@ -182,6 +184,11 @@ export class AiController {
     this.launchReady = false
   }
 
+  /** True while lining up a shot, so the caller can spin the flywheel up. */
+  wantsSpin(): boolean {
+    return this.state === 'score' && this.robot.heldFuel > 0 && this.hubActive
+  }
+
   update(dt: number, world: AiWorld): void {
     this.launchReady = false
     this.robots = world.robots
@@ -281,10 +288,11 @@ export class AiController {
       const hubDx = this.hubX - pose.x
       const hubDz = this.hubZ - pose.z
       const hubDistance = Math.hypot(hubDx, hubDz)
-      const spotX = this.hubX + (this.hubX < 0 ? 3.4 : -3.4)
+      // Firing spot ~4.2 m from the HUB, inside the turret's scoring band.
+      const spotX = this.hubX + (this.hubX < 0 ? 4.2 : -4.2)
       const spotDistance = Math.hypot(spotX - pose.x, this.hubZ - pose.z)
 
-      if (hubDistance > 8.2 || spotDistance > 2.2) {
+      if (hubDistance > 8.6 || hubDistance < 3.6 || spotDistance > 2.2) {
         this.moveTo(spotX, this.hubZ, pose, this.hubX, this.hubZ)
       } else {
         const aimError = wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw)
@@ -405,8 +413,11 @@ export class AiController {
     const hubDz = this.hubZ - pose.z
     const distance = Math.hypot(hubDx, hubDz)
     const error = Math.abs(wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw))
-    const aligned = error < this.tuning.aimToleranceRad && distance < 8.4
-    if (aligned && pose.speedMs < 1.2) {
+    // A real shooter has a working range: too close is a brick, too far falls short.
+    const aligned =
+      error < this.tuning.aimToleranceRad && distance > 3.6 && distance < 9
+    const warm = (this.robot.shooterRpm ?? 1) >= 0.8
+    if (aligned && warm && pose.speedMs < 1.2) {
       this.fireHold += dt
       if (this.fireHold >= this.tuning.fireDelayS) {
         this.launchReady = true

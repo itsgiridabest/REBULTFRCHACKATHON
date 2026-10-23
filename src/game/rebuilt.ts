@@ -65,24 +65,53 @@ export const REBUILT: GameDefinition = {
   elements: createElements(),
   piece: {
     name: 'FUEL',
+    // Official FUEL: 5.91 in (15.0 cm) foam sphere, 0.203-0.227 kg.
     radiusM: 0.075,
     massKg: 0.215,
-    // Real matches stage ~504 FUEL; bounded here for browser performance.
-    count: 72,
-    // Real REBUILT has no control limit. Simulator cap keeps the view readable.
-    capacity: 8,
+    // The real field stages 504 FUEL: 24 in each of the 2 DEPOTS, 24 in each of
+    // the 2 OUTPOST chutes, up to 8 preloaded per robot and 360-408 loose in the
+    // 5.23 m x 1.83 m neutral-zone corral. Everything here is scaled to 240 so a
+    // browser can simulate it, but the staging ratios and positions are the real
+    // ones: 24 DEPOT, 24 chute, 192 neutral (16 of which are preloaded).
+    count: 240,
+    // 8 FUEL per robot is the maximum a drive team may preload (up to 48 total).
+    preload: 8,
     color: 0xffd23f,
     spawnZones: [
-      { x: 0, z: 0, widthM: 6.4, depthM: 6.6, count: 62 },
-      { x: -6.9, z: -2.6, widthM: 1.5, depthM: 1.2, count: 5 },
-      { x: 6.9, z: -2.6, widthM: 1.5, depthM: 1.2, count: 5 },
+      // Neutral zone: the corral is a 5.23 m wide, 1.83 m deep band on the
+      // center line, split at the CENTER LINE (the sim uses one jittered field).
+      { x: 0, z: 0, widthM: 1.83, depthM: 5.23, count: 192 },
+      // 24 FUEL per DEPOT: 12 per alliance, piled behind the 1 in steel barrier.
+      { x: -7.35, z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
+      { x: 7.35, z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
+      // 24 FUEL per OUTPOST chute: staged in the 15 degree chute at 0.714 m.
+      {
+        x: -7.2,
+        z: -3.62,
+        widthM: 0.36,
+        depthM: 0.6,
+        count: 12,
+        heightM: 0.72,
+        layers: 3,
+      },
+      {
+        x: 7.2,
+        z: -3.62,
+        widthM: 0.36,
+        depthM: 0.6,
+        count: 12,
+        heightM: 0.72,
+        layers: 3,
+      },
     ],
   },
   hub: {
     points: 1,
     inactivePoints: 0,
+    // 41.7 in (1.06 m) hexagonal opening with its front edge 72 in (1.83 m)
+    // above the carpet.
     openingHeightM: 1.83,
-    openingRadiusM: 0.5,
+    openingRadiusM: 0.53,
     activeInAuto: true,
     activeInTransition: true,
     activeInEndgame: true,
@@ -111,7 +140,8 @@ export const REBUILT: GameDefinition = {
     red: { x: -5.35, z: -2.85, yaw: Math.PI / 2 },
     blue: { x: 5.35, z: 2.85, yaw: -Math.PI / 2 },
   },
-  parScore: 30,
+  // Matches the ENERGIZED ranking-point FUEL threshold rather than a small demo score.
+  parScore: 100,
 }
 
 export const GAME_DEFINITIONS: Record<string, GameDefinition> = {

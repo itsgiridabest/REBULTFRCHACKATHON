@@ -29,6 +29,13 @@ export const ROBOT_LIMITS = {
 export const CAMERA = {
   distanceM: 6.6,
   heightM: 4.8,
-  lookAtHeightM: 0.4,
+  lookAtHeightM: 0.42,
   smoothing: 5.5,
+  fovDeg: 54,
+  /** Seconds of velocity the camera leads the robot by. */
+  lookAheadS: 0.22,
+  /** Extra chase distance at top speed. */
+  speedPullbackM: 0.14,
+  /** FOV widening at top speed, in degrees. */
+  speedFovDeg: 5,
 } as const

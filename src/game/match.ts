@@ -213,6 +213,11 @@ export class MatchController {
     return points
   }
 
+  /** Alliance whose HUB is inactive for Shift 1 (random on a real tie). */
+  get autoWinnerTeam(): TeamId {
+    return this.autoWinner
+  }
+
   get complete(): boolean {
     return this.phase === 'complete'
   }
