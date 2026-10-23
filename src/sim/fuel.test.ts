@@ -37,6 +37,27 @@ function collectSomeFuel(fuel: FuelManager, robot: Robot): boolean {
   return false
 }
 
+/** Run the world until the shot is counted, or the flight times out. */
+function runShot(world: RAPIER.World, fuel: FuelManager, robot: Robot, frames = 200): void {
+  for (let i = 0; i < frames; i += 1) {
+    world.step()
+    fuel.update(DT, [robot])
+  }
+}
+
+/** Visible FUEL pieces matching a horizontal window, used to follow one ball. */
+function ballAt(
+  scene: THREE.Scene,
+  inside: (x: number, z: number) => boolean,
+): THREE.Mesh | null {
+  for (const child of scene.children) {
+    const mesh = child as THREE.Mesh
+    if (!mesh.isMesh || mesh.geometry?.type !== 'SphereGeometry' || !mesh.visible) continue
+    if (inside(mesh.position.x, mesh.position.z)) return mesh
+  }
+  return null
+}
+
 describe('FuelManager', () => {
   it('collects FUEL through physical proximity', () => {
     const { world, scene, field, robot } = createWorld()
@@ -71,7 +92,7 @@ describe('FuelManager', () => {
     })
 
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -7.9, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
@@ -101,7 +122,7 @@ describe('FuelManager', () => {
     })
 
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -7.9, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
@@ -149,14 +170,14 @@ describe('FuelManager', () => {
       onScore: () => 1,
       onInactive: () => undefined,
     })
-    robot.body.setTranslation({ x: -7.9, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
 
     const aimed = fuel.shotStatus(robot)
     expect(aimed.aligned).toBe(true)
     expect(aimed.zone).toBe('good')
-    expect(aimed.distanceM).toBeCloseTo(3.66, 1)
+    expect(aimed.distanceM).toBeCloseTo(3.76, 1)
     // A HUB shot is a lob: the ball must come down through the top opening.
     expect(aimed.angleDeg).toBeGreaterThan(45)
     expect(aimed.angleDeg).toBeLessThanOrEqual(80)
@@ -167,10 +188,14 @@ describe('FuelManager', () => {
     expect(away.aligned).toBe(false)
     expect(Math.abs(away.aimErrorRad)).toBeGreaterThan(0.5)
 
-    // A cold wheel has a much slower exit speed and a different arc.
+    // A cold wheel has a much slower exit speed, a shorter reachable band and a
+    // different arc, so the HUD never promises that shot.
+    const warmBand = { min: aimed.minRangeM, max: aimed.maxRangeM }
     robot.shooterRpm = 0
     const cold = fuel.shotStatus(robot)
     expect(cold.exitSpeedMs).toBeLessThan(aimed.exitSpeedMs)
+    expect(cold.maxRangeM).toBeLessThan(warmBand.max - 1)
+    expect(cold.minRangeM).toBeLessThan(warmBand.min)
 
     fuel.dispose()
     field.dispose()
@@ -189,7 +214,7 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -7.9, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
     // Chassis points down the field; the HUB is 90° to the right.
     robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
     robot.shooterRpm = 1
@@ -212,6 +237,240 @@ describe('FuelManager', () => {
     world.free()
   })
 
+  it('leads a moving turret shot back onto the HUB', () => {
+    const { world, scene, field, robot } = createWorld()
+    let scored = 0
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => {
+        scored += 1
+        return 1
+      },
+      onInactive: () => undefined,
+    })
+    expect(collectSomeFuel(fuel, robot)).toBe(true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+    robot.shooterRpm = 1
+    // Slide across the field at 3 m/s while the turret fires.
+    robot.body.setLinvel({ x: 0, y: 0, z: 3 }, true)
+
+    expect(fuel.tryLaunch(robot)).toBe(true)
+    for (let i = 0; i < 240; i += 1) {
+      world.step()
+      fuel.update(DT, [robot])
+    }
+    expect(scored).toBe(1)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('drops every shot inside the HUB opening across the whole band', () => {
+    const { world, scene, field, robot } = createWorld()
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    let scored = 0
+    let hit: { x: number; y: number; z: number } | undefined
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: (_team, point) => {
+        scored += 1
+        hit = point
+        return 1
+      },
+      onInactive: () => undefined,
+    })
+
+    // The turret's band at full flywheel speed is ~3.0-8.4 m from the robot
+    // centre; every one of these shots has to drop through the 0.53 m opening
+    // instead of landing short or hitting the HUB face. Spots are on-field, so
+    // the long ones are diagonal rather than straight back from the HUB.
+    const spots = [
+      { x: hub.x - 3.4, z: 0 },
+      { x: -0.3, z: 1.4 },
+      { x: 0.85, z: 2.15 },
+      { x: 1.9, z: 3.3 },
+    ]
+    for (const spot of spots) {
+      hit = undefined
+      fuel.releaseHeld(robot)
+      fuel.reset()
+      expect(fuel.preload(robot, 1)).toBe(1)
+      robot.body.setTranslation({ x: spot.x, y: 0.16, z: spot.z }, true)
+      const yaw = Math.atan2(hub.x - spot.x, hub.z - spot.z)
+      robot.body.setRotation(
+        { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+        true,
+      )
+      robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      robot.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      robot.shooterRpm = 1
+
+      const distance = Math.hypot(hub.x - spot.x, hub.z - spot.z)
+      expect(distance).toBeGreaterThan(3)
+      expect(distance).toBeLessThan(7.1)
+      expect(fuel.shotStatus(robot).zone).toBe('good')
+      expect(fuel.tryLaunch(robot)).toBe(true)
+
+      runShot(world, fuel, robot)
+      expect(scored).toBe(1)
+      expect(hit).toBeDefined()
+      const offset = Math.hypot(hit!.x - hub.x, hit!.z - hub.z)
+      expect(offset).toBeLessThan(0.12)
+      expect(hit!.y).toBeCloseTo(REBUILT.hub.openingHeightM, 1)
+      scored = 0
+    }
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('stays on target while sliding and turning', () => {
+    const { world, scene, field, robot } = createWorld()
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    let scored = 0
+    let hit: { x: number; y: number; z: number } | undefined
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: (_team, point) => {
+        scored += 1
+        hit = point
+        return 1
+      },
+      onInactive: () => undefined,
+    })
+
+    expect(collectSomeFuel(fuel, robot)).toBe(true)
+    robot.body.setTranslation({ x: 0, y: 0.16, z: 1.2 }, true)
+    const yaw = Math.atan2(hub.x - 0, hub.z - 1.2)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+      true,
+    )
+    robot.shooterRpm = 1
+    // 2.5 m/s across the field while the chassis spins: the launcher still has
+    // to lead the HUB by the ball's damped travel.
+    robot.body.setLinvel({ x: 0, y: 0, z: 2.5 }, true)
+    robot.body.setAngvel({ x: 0, y: 2.5, z: 0 }, true)
+
+    expect(fuel.tryLaunch(robot)).toBe(true)
+    runShot(world, fuel, robot)
+    expect(scored).toBe(1)
+    expect(hit).toBeDefined()
+    const offset = Math.hypot(hit!.x - hub.x, hit!.z - hub.z)
+    expect(offset).toBeLessThan(0.15)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('only fires from inside the HUB band', () => {
+    const { world, scene, field, robot } = createWorld()
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 1,
+      onInactive: () => undefined,
+    })
+    expect(fuel.preload(robot, 1)).toBe(1)
+    robot.shooterRpm = 1
+
+    const standAt = (x: number, z: number) => {
+      robot.body.setTranslation({ x, y: 0.16, z }, true)
+      const yaw = Math.atan2(hub.x - x, hub.z - z)
+      robot.body.setRotation(
+        { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+        true,
+      )
+      robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    }
+
+    // Too close: the trigger is locked and the piece stays in the hopper.
+    standAt(hub.x + 1.5, hub.z)
+    expect(fuel.shotStatus(robot).zone).toBe('close')
+    expect(fuel.insideShootingBand(robot)).toBe(false)
+    expect(fuel.tryLaunch(robot)).toBe(false)
+    expect(robot.heldFuel).toBe(1)
+
+    // Too far: the damped ball cannot reach, so the launcher stays locked.
+    standAt(4, 3.4)
+    expect(fuel.shotStatus(robot).zone).toBe('far')
+    expect(fuel.tryLaunch(robot)).toBe(false)
+    expect(robot.heldFuel).toBe(1)
+
+    // Inside the painted band the shot is allowed.
+    standAt(0.85, 2.15)
+    expect(fuel.insideShootingBand(robot)).toBe(true)
+    expect(fuel.tryLaunch(robot)).toBe(true)
+    expect(robot.heldFuel).toBe(0)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('drops scored FUEL out of a HUB exit onto the field', () => {
+    const { world, scene, field, robot } = createWorld()
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 1,
+      onInactive: () => undefined,
+    })
+    expect(fuel.preload(robot, 1)).toBe(1)
+    robot.body.setTranslation({ x: hub.x + 4.2, y: 0.16, z: hub.z }, true)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
+      true,
+    )
+    robot.shooterRpm = 1
+    expect(fuel.tryLaunch(robot)).toBe(true)
+
+    // The four exit mouths sit just outside the HUB wall on the neutral-zone
+    // side, spread across its width.
+    const exitX = hub.x + hub.size[0] / 2 + 0.14
+    const atExit = (x: number, z: number) =>
+      Math.abs(x - exitX) < 0.4 && Math.abs(z - hub.z) < 0.6
+    let released: THREE.Mesh | null = null
+    let frames = 0
+    for (let i = 0; i < 260 && !released; i += 1) {
+      world.step()
+      fuel.update(DT, [robot])
+      frames = i
+      const candidate = ballAt(scene, atExit)
+      if (candidate && candidate.position.y < 0.5) released = candidate
+    }
+
+    expect(released).not.toBeNull()
+    // It falls out of the exit rather than being flung: it starts low and drops.
+    expect(released!.position.y).toBeLessThan(0.4)
+    const startX = released!.position.x
+    for (let i = 0; i < 45; i += 1) {
+      world.step()
+      fuel.update(DT, [robot])
+    }
+    expect(frames).toBeGreaterThan(60)
+    // ...and rolls away from the HUB into the neutral zone.
+    expect(released!.position.x).toBeGreaterThan(startX + 0.1)
+    // Nothing is lost: the piece is back in play (or already in the hopper).
+    expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
   it('returns scored FUEL through the HUB exits', () => {
     const { world, scene, field, robot } = createWorld()
     let scored = 0
@@ -223,7 +482,7 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -7.9, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)

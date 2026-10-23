@@ -292,7 +292,8 @@ export class AiController {
       const spotX = this.hubX + (this.hubX < 0 ? 4.2 : -4.2)
       const spotDistance = Math.hypot(spotX - pose.x, this.hubZ - pose.z)
 
-      if (hubDistance > 8.6 || hubDistance < 3.6 || spotDistance > 2.2) {
+      // The launcher is locked outside the band, so drive back into it first.
+      if (hubDistance > 6.4 || hubDistance < 3.8 || spotDistance > 2.2) {
         this.moveTo(spotX, this.hubZ, pose, this.hubX, this.hubZ)
       } else {
         const aimError = wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw)
@@ -413,9 +414,10 @@ export class AiController {
     const hubDz = this.hubZ - pose.z
     const distance = Math.hypot(hubDx, hubDz)
     const error = Math.abs(wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw))
-    // A real shooter has a working range: too close is a brick, too far falls short.
+    // The launcher only fires inside the turret's drag-corrected 3.0-8.4 m band;
+    // this window keeps a margin so a cold wheel never gets a locked trigger.
     const aligned =
-      error < this.tuning.aimToleranceRad && distance > 3.6 && distance < 9
+      error < this.tuning.aimToleranceRad && distance > 3.5 && distance < 6.6
     const warm = (this.robot.shooterRpm ?? 1) >= 0.8
     if (aligned && warm && pose.speedMs < 1.2) {
       this.fireHold += dt

@@ -35,6 +35,11 @@ describe('robot roster', () => {
       expect(spec.fuelCapacity).toBeGreaterThan(0)
       expect(spec.shotIntervalS).toBeGreaterThan(0)
       expect(spec.shooterExitSpeedMs).toBeGreaterThan(0)
+      // Every launcher mouth is ahead of the chassis centre.
+      expect(spec.muzzleOffsetM).toBeGreaterThan(0)
     }
+    expect(getRobotSpec('turret-swerve').muzzleOffsetM).toBeLessThan(
+      getRobotSpec('dumper-tank').muzzleOffsetM,
+    )
   })
 })

@@ -106,6 +106,7 @@ export class Simulation {
     tone: 'info',
     until: 0,
   }
+  private fireWarnUntil = 0
   private readonly lookAt = new THREE.Vector3()
   private readonly desiredCamera = new THREE.Vector3()
   private readonly desiredLookAt = new THREE.Vector3()
@@ -158,8 +159,12 @@ export class Simulation {
     const spec = getRobotSpec(options.robotId ?? DEFAULT_ROBOT_ID)
     const field = buildField(world, sceneBundle.scene, game, {
       shootingBands: {
-        red: shootingBand(spec.shooterExitSpeedMs, rise),
-        blue: shootingBand(AI_ROBOT_SPEC.shooterExitSpeedMs, rise),
+        red: shootingBand(spec.shooterExitSpeedMs, rise, spec.muzzleOffsetM),
+        blue: shootingBand(
+          AI_ROBOT_SPEC.shooterExitSpeedMs,
+          rise,
+          AI_ROBOT_SPEC.muzzleOffsetM,
+        ),
       },
     })
     const mode = options.mode ?? 'match'
@@ -319,7 +324,9 @@ export class Simulation {
 
     // Flywheels spin up while the trigger is held, so a shot needs a warm wheel.
     this.player.updateMechanism(dt, this.input.isDown('KeyF'))
-    if (this.input.isDown('KeyF')) this.fuel.tryLaunch(this.player)
+    if (this.input.isDown('KeyF') && !this.fuel.tryLaunch(this.player)) {
+      this.reportFireLock()
+    }
 
     for (const unit of this.aiUnits) {
       unit.brain.update(dt, this.aiWorld)
@@ -649,6 +656,25 @@ export class Simulation {
     this.difficulty = difficulty
     for (const unit of this.aiUnits) unit.brain.setDifficulty(difficulty)
     this.notify(`AI difficulty: ${AI_TUNING[difficulty].label}`, 'info', 2)
+  }
+
+  /**
+   * The launcher is locked outside your HUB's band, so a held trigger does
+   * nothing. Say why, but only once every second and a half.
+   */
+  private reportFireLock(): void {
+    const now = performance.now()
+    if (now < this.fireWarnUntil) return
+    const shot = this.fuel.shotStatus(this.player)
+    if (shot.zone === 'good') return
+    this.fireWarnUntil = now + 1600
+    this.notify(
+      shot.zone === 'close'
+        ? 'FIRE LOCKED — TOO CLOSE, BACK OUT OF THE HUB BAND'
+        : 'FIRE LOCKED — MOVE INSIDE YOUR HUB BAND',
+      'warn',
+      1.6,
+    )
   }
 
   private notify(text: string, tone: 'info' | 'good' | 'warn' = 'info', seconds = 2.4): void {

@@ -49,6 +49,8 @@ export interface RobotSpec {
   turret: boolean
   /** Turret travel either side of straight ahead, in radians. */
   turretHalfRangeRad: number
+  /** Distance from the chassis centre to the launcher mouth (m). */
+  muzzleOffsetM: number
   chassisColor: number
   accentColor: number
   /** Optional licensed GLB model, loaded lazily. Never shipped by default. */

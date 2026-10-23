@@ -124,7 +124,7 @@ describe('HUD and screens render', () => {
             rpm: 1,
             distanceM: 4.2,
             aligned: false,
-            zone: 'far',
+            zone: 'good',
             aimErrorRad: 0.9,
             exitSpeedMs: 9.5,
             angleDeg: 72,
@@ -138,10 +138,31 @@ describe('HUD and screens render', () => {
     expect(markup).toContain('data-testid="shooter-rpm"')
     expect(markup).toContain('100% FLYWHEEL')
     expect(markup).toContain('TURN TO HUB')
-    expect(markup).toContain('TOO FAR')
+    expect(markup).toContain('IN RANGE')
     expect(markup).toContain('CAM ONBOARD')
     expect(markup).toContain('data-testid="shot-band"')
     expect(markup).toContain('BAND 2.9–7.8 m')
+
+    // Outside the band the launcher is locked, whatever the heading.
+    const locked = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          shooter: {
+            rpm: 1,
+            distanceM: 9.4,
+            aligned: true,
+            zone: 'far',
+            aimErrorRad: 0.02,
+            exitSpeedMs: 10.4,
+            angleDeg: 46,
+            minRangeM: 3.0,
+            maxRangeM: 8.4,
+          },
+        }),
+      }),
+    )
+    expect(locked).toContain('TOO FAR')
+    expect(locked).toContain('FIRE LOCKED')
   })
 
   it('renders the field-ready countdown and the warning lamp state', () => {

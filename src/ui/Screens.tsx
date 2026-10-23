@@ -127,6 +127,7 @@ export function StartScreen({
   const band = shootingBand(
     spec.shooterExitSpeedMs,
     openingRise(snapshot.game.hub.openingHeightM),
+    spec.muzzleOffsetM,
   )
 
   return (
@@ -176,20 +177,20 @@ export function StartScreen({
             </div>
 
             <p className="shoot-note">
-              <strong>SHOOTING:</strong> hold F to spin the flywheel up. Once it is warm, every
-              firing cycle lobs a FUEL toward your HUB — the hood solves the arc, but you have to be
-              pointed at the opening and inside the painted band for this robot:{' '}
+              <strong>SHOOTING:</strong> hold F to spin the flywheel up. The launcher only fires
+              from inside the painted band around your own HUB —{' '}
               <strong>
                 {band.minM.toFixed(1)}–{band.maxM.toFixed(1)} m
-              </strong>
-              . A cold wheel falls short, and a shot that is too close hits the HUB face instead of
-              dropping in.
+              </strong>{' '}
+              for this robot — and the hood has to be pointed at the opening. Outside the band the
+              trigger is locked; a cold wheel still falls short, and a shot too close to the HUB
+              hits its face instead of dropping in.
             </p>
             <p className="shoot-note staging-note">
               <strong>STAGING:</strong> 24 FUEL start in each DEPOT, 24 in each OUTPOST chute and 192
               in the neutral-zone corral, with 8 of those preloaded in your hopper — scaled from
-              the official 504-piece field. The FUEL you score leaves the HUB through its
-              neutral-zone exits and rolls back into play.
+              the official 504-piece field. Every FUEL you score drops into the HUB, is counted,
+              then falls out of one of its four neutral-zone exits and rolls back into play.
             </p>
 
             <div className="match-flow">

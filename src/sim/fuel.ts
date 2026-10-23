@@ -4,9 +4,22 @@ import type { FieldElement, GameDefinition } from '../game/types'
 import type { Robot } from './robot'
 import type { ShotStatus, TeamId } from './types'
 import { FIELD_BOUNDS } from './types'
-import { MUZZLE_Y, openingRise, shootingBand, solveLaunch } from './ballistics'
+import {
+  BALL_DRAG,
+  MUZZLE_Y,
+  dragTravel,
+  openingRise,
+  shootingBand,
+  solveAim,
+  solveLaunch,
+} from './ballistics'
 
-type FuelMode = 'field' | 'held' | 'shot' | 'queued'
+/**
+ * `processing` is FUEL that just dropped through the HUB opening: it is still a
+ * visible, falling physics body inside the HUB while the HUB counts it, and is
+ * pushed back out of an exit a moment later.
+ */
+type FuelMode = 'field' | 'held' | 'shot' | 'processing' | 'queued'
 
 interface FuelBall {
   body: RAPIER.RigidBody
@@ -29,8 +42,11 @@ export interface StagedPiece {
 }
 
 export interface FuelCallbacks {
-  /** Return the points awarded (0 = inactive hub). */
-  onScore: (team: TeamId) => number
+  /**
+   * Return the points awarded (0 = inactive hub). `point` is where the FUEL
+   * crossed the HUB opening plane, in meters.
+   */
+  onScore: (team: TeamId, point?: { x: number; y: number; z: number }) => number
   onInactive: (team: TeamId) => void
   onLaunch?: (team: TeamId) => void
   onCollect?: (team: TeamId) => void
@@ -83,7 +99,7 @@ export function stagePieces(game: GameDefinition): StagedPiece[] {
 }
 
 const SHOT_LIFETIME = 7
-const SCORE_WINDOW = 0.3
+const SCORE_WINDOW = 0.06
 /** Gimbal range of the hood; the shot direction can chase the HUB by this much. */
 const AIM_ASSIST_RAD = 0.18
 /** Absolute heading error that still counts as aimed at the HUB. */
@@ -96,6 +112,8 @@ interface ShotSolution {
   velocity: { x: number; y: number; z: number }
   /** World yaw the ball actually leaves at (chassis + turret/gimbal). */
   yaw: number
+  muzzleX: number
+  muzzleZ: number
 }
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
@@ -156,7 +174,7 @@ export class FuelManager {
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(spawn.x, spawn.y, spawn.z)
-        .setLinearDamping(0.16)
+        .setLinearDamping(BALL_DRAG)
         .setAngularDamping(0.42)
         .setCcdEnabled(true)
         .setCanSleep(true),
@@ -257,11 +275,28 @@ export class FuelManager {
     for (const ball of this.balls) {
       if (ball.mode === 'held') continue
 
+      if (ball.mode === 'processing') {
+        // The HUB counts the piece, then feeds it back onto the field through
+        // one of its four base exits. The ball stays visible while it falls
+        // inside the HUB, so the whole cycle reads on screen.
+        ball.respawnIn -= dt
+        if (ball.respawnIn <= 0) {
+          const team = ball.exitTeam
+          const exitBusy = team ? (this.hubReleaseCooldown.get(team) ?? 0) > 0 : false
+          if (exitBusy) {
+            ball.respawnIn = 0.04
+          } else {
+            this.respawn(ball)
+            continue
+          }
+        }
+      }
+
       if (ball.mode === 'queued') {
         ball.respawnIn -= dt
         if (ball.respawnIn <= 0) {
-          // The HUB processes FUEL and feeds it out of its four exits, so a
-          // burst of scored balls trickles back into the neutral zone.
+          // Out-of-play FUEL: recycle it, respecting the same per-HUB feed rate
+          // so a pile of lost pieces does not all reappear at once.
           if (ball.exitTeam && (this.hubReleaseCooldown.get(ball.exitTeam) ?? 0) > 0) {
             ball.respawnIn = 0.04
           } else {
@@ -361,6 +396,8 @@ export class FuelManager {
 
     const descending = velocity.y < 0.9
     const crossedPlane = ball.prevY >= opening && position.y < opening
+    // Count the ball as it drops through the plane, not while it is still a
+    // hand's width above the rim heading in.
     const inWindow =
       position.y > opening - 0.05 &&
       position.y < opening + SCORE_WINDOW &&
@@ -378,11 +415,20 @@ export class FuelManager {
     const dz = sampleZ - hub.z
     if (dx * dx + dz * dz > radius * radius) return
 
-    const points = this.callbacks.onScore(owner)
+    const points = this.callbacks.onScore(owner, {
+      x: sampleX,
+      y: position.y,
+      z: sampleZ,
+    })
     if (points <= 0) this.callbacks.onInactive(owner)
     // The real HUB processes FUEL and redistributes it into the neutral zone
-    // through its four base exits.      ball.exitTeam = owner
-      this.queueRespawn(ball, points > 0 ? 0.9 + this.random() * 0.8 : 1.2)
+    // through its four base exits. The piece keeps falling inside the HUB while
+    // it is counted, then `respawn` rolls it out of an exit onto the field.
+    ball.mode = 'processing'
+    ball.owner = null
+    ball.exitTeam = owner
+    ball.shotTime = 0
+    ball.respawnIn = points > 0 ? 0.75 + this.random() * 0.5 : 1.1
   }
 
   private pickUp(robot: Robot, ball: FuelBall, silent = false): void {
@@ -423,28 +469,41 @@ export class FuelManager {
 
   /** Current shot quality, used by the HUD and by the AI. */
   shotStatus(robot: Robot): ShotStatus {
-    return this.solveLaunch(robot, robot.getPose(), { x: 0, y: 0, z: 0 }).status
+    const velocity = robot.body.linvel()
+    return this.solveLaunch(robot, robot.getPose(), velocity).status
   }
 
-  /** Launch one held FUEL. Returns false when empty, cold or on cooldown. */
+  /** True when the robot is standing inside its own HUB's scoring band. */
+  insideShootingBand(robot: Robot): boolean {
+    const velocity = robot.body.linvel()
+    return this.solveLaunch(robot, robot.getPose(), velocity).status.zone === 'good'
+  }
+
+  /**
+   * Launch one held FUEL. Returns false when empty, cold, on cooldown, or when
+   * the robot is outside its HUB's band: shots only leave the launcher from
+   * inside the ring painted around your own HUB.
+   */
   tryLaunch(robot: Robot): boolean {
     if ((this.launchCooldowns.get(robot) ?? 0) > 0) return false
     if (robot.shooterRpm < MIN_SHOT_RPM) return false
     const list = this.held.get(robot)
     if (!list || list.length === 0) return false
-    const ball = list.pop()
-    if (!ball) return false
-    robot.heldFuel = list.length
 
     const pose = robot.getPose()
     const velocity = robot.body.linvel()
     const solution = this.solveLaunch(robot, pose, velocity)
+    if (solution.status.zone !== 'good') return false
+
+    const ball = list.pop()
+    if (!ball) return false
+    robot.heldFuel = list.length
     ball.mode = 'shot'
     ball.owner = robot.team
     ball.respawnIn = 0
     ball.shotTime = 0
-    const muzzleX = pose.x + Math.sin(solution.yaw) * 0.38
-    const muzzleZ = pose.z + Math.cos(solution.yaw) * 0.38
+    const muzzleX = solution.muzzleX
+    const muzzleZ = solution.muzzleZ
     ball.mesh.removeFromParent()
     this.scene.add(ball.mesh)
     ball.mesh.visible = true
@@ -479,9 +538,10 @@ export class FuelManager {
 
   /**
    * Shooter solution. The flywheel gives a fixed exit speed for the current
-   * RPM; the hood uses the low ballistic arc. That makes shots physical: at
-   * full speed the sweet spot is roughly 4-8 m, a cold wheel falls short, and
-   * an out-of-range shot cannot be magically steered into the HUB.
+   * RPM; the hood lobs the steep arc that drops through the HUB opening. The
+   * arc is integrated with the ball's real drag, so the shot lands where it is
+   * aimed instead of falling short, and the lead uses the ball's own flight
+   * time, so scoring works while driving.
    *
    * The hood can chase the HUB inside a small gimbal angle, which models the
    * auto-aim most modern FRC shooters use without making alignment optional.
@@ -494,33 +554,64 @@ export class FuelManager {
     const rpm = clamp(robot.shooterRpm, 0, 1)
     const exitSpeed = robot.spec.shooterExitSpeedMs * (0.55 + 0.45 * rpm)
     const rise = openingRise(this.game.hub.openingHeightM)
-    // The painted band always describes the full-speed launcher.
-    const band = shootingBand(robot.spec.shooterExitSpeedMs, rise)
+    // The band follows the current flywheel: a cold wheel cannot reach as far,
+    // and the HUD must not claim a range the launcher cannot deliver. Measured
+    // from the robot centre, so it lines up with the HUD range meter.
+    const band = shootingBand(exitSpeed, rise, robot.spec.muzzleOffsetM)
+    const muzzleOffset = robot.spec.muzzleOffsetM
+    const turret = robot.spec.turret
+    // A turret swings the launcher independently of the chassis; a fixed hood
+    // can only chase the HUB inside its small gimbal.
+    const aimRange = turret ? robot.spec.turretHalfRangeRad : AIM_ASSIST_RAD
     let distance = 0
     let aimError = 0
     let aligned = false
     let angle = Math.PI / 4
     let zone: ShotStatus['zone'] = 'far'
     let dirYaw = pose.yaw
+    let muzzleX = pose.x
+    let muzzleZ = pose.z
 
-    // A turret swings the launcher independently of the chassis; a fixed hood
-    // can only chase the HUB inside its small gimbal.
-    const aimRange = robot.spec.turret ? robot.spec.turretHalfRangeRad : AIM_ASSIST_RAD
+    // Velocity the ball carries at the mouth. A turret tracks the HUB in world
+    // space, so only the chassis translation carries over; a fixed launcher is
+    // bolted on, so turning the chassis also sweeps its mouth sideways.
+    let inheritX = robotVelocity.x
+    let inheritZ = robotVelocity.z
+    if (!turret) {
+      const spin = robot.body.angvel().y
+      inheritX += spin * Math.cos(pose.yaw) * muzzleOffset
+      inheritZ -= spin * Math.sin(pose.yaw) * muzzleOffset
+    }
+
     const hub = this.hubs.find((element) => element.team === robot.team)
     if (hub) {
-      const dx = hub.x - pose.x
-      const dz = hub.z - pose.z
-      distance = Math.hypot(dx, dz)
-      const targetYaw = Math.atan2(dx, dz)
-      aimError = wrapAngle(targetYaw - pose.yaw)
-      aligned = Math.abs(aimError) <= (robot.spec.turret ? aimRange : ALIGN_TOLERANCE_RAD)
-      const aimOffset = clamp(aimError, -aimRange, aimRange)
-      dirYaw = pose.yaw + aimOffset
-      robot.turretYaw = robot.spec.turret ? aimOffset : 0
+      distance = Math.hypot(hub.x - pose.x, hub.z - pose.z)
+      // Aim from the launcher mouth, not the chassis centre: the muzzle sits
+      // ahead of the robot, and using centre distance overshoots every shot.
+      let aim = solveAim(pose, { x: hub.x, z: hub.z }, muzzleOffset, aimRange)
+      let solution = solveLaunch(exitSpeed, aim.distanceM, rise)
+      // Shoot-on-the-move: the ball carries the robot's velocity, so aim at the
+      // HUB pulled back along that motion by the ball's actual flight time. The
+      // travel is damped like the ball, so the lead is exact, not a guess.
+      for (let pass = 0; pass < 3; pass += 1) {
+        const travel = dragTravel(solution.timeS)
+        aim = solveAim(
+          pose,
+          { x: hub.x - inheritX * travel, z: hub.z - inheritZ * travel },
+          muzzleOffset,
+          aimRange,
+        )
+        solution = solveLaunch(exitSpeed, aim.distanceM, rise)
+      }
 
-      const solution = solveLaunch(exitSpeed, distance, rise)
+      aimError = aim.aimErrorRad
+      aligned = Math.abs(aimError) <= (turret ? aimRange : ALIGN_TOLERANCE_RAD)
+      dirYaw = aim.yaw
+      muzzleX = aim.muzzleX
+      muzzleZ = aim.muzzleZ
       angle = solution.angleRad
       zone = solution.zone
+      robot.turretYaw = turret ? wrapAngle(dirYaw - pose.yaw) : 0
     }
 
     const horizontal = exitSpeed * Math.cos(angle)
@@ -537,11 +628,15 @@ export class FuelManager {
         maxRangeM: band.maxM,
       },
       velocity: {
-        x: Math.sin(dirYaw) * horizontal + robotVelocity.x,
+        // The ball leaves the mouth with the launcher's speed plus whatever the
+        // mouth was already doing, which is exactly what the lead compensated.
+        x: Math.sin(dirYaw) * horizontal + inheritX,
         y: exitSpeed * Math.sin(angle),
-        z: Math.cos(dirYaw) * horizontal + robotVelocity.z,
+        z: Math.cos(dirYaw) * horizontal + inheritZ,
       },
       yaw: dirYaw,
+      muzzleX,
+      muzzleZ,
     }
   }
 
@@ -624,8 +719,9 @@ export class FuelManager {
       hub.z +
       (this.random() - 0.5) * 0.14 +
       [-0.42, -0.14, 0.14, 0.42][Math.floor(this.random() * 4)]!
-    const x = hub.x + towardNeutral * (hub.size[0] / 2 + 0.16)
-    const speed = 1.4 + this.random() * 0.9
+    const x = hub.x + towardNeutral * (hub.size[0] / 2 + 0.14)
+    const y = 0.34
+    const speed = 0.9 + this.random() * 0.6
 
     ball.mode = 'field'
     ball.owner = null
@@ -633,10 +729,12 @@ export class FuelManager {
     ball.respawnIn = 0
     ball.shotTime = 0
     ball.body.setEnabled(true)
-    ball.body.setTranslation({ x, y: 0.2, z: exitZ }, true)
+    ball.body.setTranslation({ x, y, z: exitZ }, true)
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+    // Leaves the exit mouth with no lift and drops the last 0.26 m onto the
+    // carpet, then rolls into the neutral zone like a real HUB feeding pieces.
     ball.body.setLinvel(
-      { x: towardNeutral * speed, y: 0.45, z: (this.random() - 0.5) * 0.9 },
+      { x: towardNeutral * speed, y: 0, z: (this.random() - 0.5) * 0.5 },
       true,
     )
     ball.body.setAngvel(
@@ -647,11 +745,11 @@ export class FuelManager {
       },
       true,
     )
-    ball.mesh.position.set(x, 0.2, exitZ)
+    ball.mesh.position.set(x, y, exitZ)
     ball.mesh.visible = true
     ball.mesh.castShadow = true
     ball.prevX = x
-    ball.prevY = 0.2
+    ball.prevY = y
     ball.prevZ = exitZ
 
     if (hub.team !== 'neutral') this.hubReleaseCooldown.set(hub.team, 0.14)

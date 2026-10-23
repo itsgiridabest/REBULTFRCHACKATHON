@@ -217,9 +217,7 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             <span className="key">A / D</span>
             <span>Strafe</span>
             <span className="key">Q / E</span>
-            <span>Rotate</span>
-            <span className="key">F</span>
-            <span>Launch</span>
+            <span>Rotate</span><span className="key">F</span><span>Launch (in band)</span>
             <span className="key">Space</span>
             <span>E-stop</span>
             <span className="key">R</span>
@@ -307,10 +305,18 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
                 {snapshot.hasTurret ? `TURRET ${snapshot.turretDeg}°` : 'FIXED LAUNCHER'}
               </span>
               <span
-                className={snapshot.shooter.aligned ? 'is-aligned' : 'is-off'}
+                className={
+                  snapshot.shooter.zone === 'good' && snapshot.shooter.aligned
+                    ? 'is-aligned'
+                    : 'is-off'
+                }
                 data-testid="shot-align"
               >
-                {snapshot.shooter.aligned ? 'ON TARGET' : 'TURN TO HUB'}
+                {snapshot.shooter.zone !== 'good'
+                  ? 'FIRE LOCKED'
+                  : snapshot.shooter.aligned
+                    ? 'ON TARGET'
+                    : 'TURN TO HUB'}
               </span>
             </div>
           </div>
