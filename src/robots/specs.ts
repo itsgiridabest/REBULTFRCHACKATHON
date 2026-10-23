@@ -27,6 +27,16 @@ export const ROBOT_SPECS: RobotSpec[] = [
 
 export const DEFAULT_ROBOT_ID = ROBOT_SPECS[0]!.id
 
+/** The AI uses the exact same physical limits as the player (fairness). */
+export const AI_ROBOT_SPEC: RobotSpec = {
+  ...ROBOT_SPECS[0]!,
+  id: 'vector-ai',
+  name: 'Blue Vector',
+  teamLabel: 'Blue Alliance AI',
+  description: 'AI-driven blue alliance swerve bot with the same limits as the player.',
+  chassisColor: 0x9fb3c8,
+}
+
 export function getRobotSpec(id: string): RobotSpec {
   return ROBOT_SPECS.find((spec) => spec.id === id) ?? ROBOT_SPECS[0]!
 }

@@ -7,8 +7,8 @@ REBUILT field, collect FUEL, score in the HUB, and finish a full match.
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.2 — game pieces and scoring.** AI opponents, robot selection,
-practice modes and multiplayer come later (see [Roadmap](#roadmap)).
+**Current milestone: v0.3 — autonomous AI opponents.** Robot selection, practice modes and
+multiplayer come later (see [Roadmap](#roadmap)).
 
 ## Stack
 
@@ -103,6 +103,33 @@ Simplifications:
 - Climbing is a stationary dock in the tower zone, not a rung-by-rung climbing mechanism.
 - No penalties, human players, outposts/chutes, AMP, co-opertition or ranking points.
 
+## AI opponent
+
+Blue Vector is a deterministic, rule-based bot driving the same physics robot as the player. It
+never writes positions or velocities; every decision ends in a drivetrain command.
+
+- **Sense → decide → drive.** High-level decisions run at 2–8 Hz depending on difficulty;
+  steering is recomputed every 1/60 s fixed step. All tuning lives in `AI_TUNING`.
+- **States:** `collect` (nearest FUEL inside the search radius), `score` (drive to a firing spot,
+  align, fire), `climb` (leave for the TOWER with a difficulty-dependent time left in END GAME),
+  `roam` (no FUEL in range or own HUB inactive), `recover` (reverse out after 1.1 s without
+  progress).
+- **Hub awareness:** it will not waste FUEL on an inactive HUB; it keeps collecting or waits.
+- **Local avoidance:** steering blends away from HUB/TOWER radii and other robots on top of
+  Rapier collisions.
+- **Determinism:** no randomness and no LLM calls; identical inputs give identical decisions.
+- **Difficulty** changes only reaction time, speed and turn scale, aim tolerance, fire delay,
+  search radius and climb lead — never physics or scoring rules.
+
+| Difficulty | Decision interval | Speed | Aim tolerance | Fire delay | Climb lead |
+| --- | --- | --- | --- | --- | --- |
+| EASY | 0.50 s | 60 % | 0.32 rad | 1.10 s | 14 s |
+| NORMAL | 0.25 s | 82 % | 0.19 rad | 0.60 s | 19 s |
+| HARD | 0.12 s | 100 % | 0.10 rad | 0.25 s | 23 s |
+
+The difficulty is picked on the start screen and can be changed between matches. The same
+controller drives every AI unit, so adding alliance partners is a data change.
+
 ## Architecture
 
 ```
@@ -117,6 +144,7 @@ src/
     robotMesh.ts          Original low-poly placeholder robot geometry
     drivetrain.ts         Acceleration-limited holonomic drive + yaw servo
     fuel.ts               FUEL spawning, pickups, launch solution, hub detection
+    ai.ts                 Deterministic opponent state machine and difficulty tuning
     input.ts              Keyboard state and edge-triggered actions
     scene.ts              Renderer, scene, camera, lights, disposal
   game/
@@ -141,7 +169,8 @@ Key design decisions:
   in `GameDefinition`; the lifecycle controller reads them rather than hardcoding REBUILT.
 - **React never runs per frame.** Snapshots are published at 10 Hz; rendering happens outside
   React. FUEL meshes use one shared geometry and material.
-- **Bounded simulation.** One player + 72 FUEL, sleeping ball bodies, fixed AI budgets (v0.3).
+- **Bounded simulation.** One player, one AI, 72 FUEL and sleeping ball bodies. AI decisions
+  are rate-limited per difficulty and steering allocates nothing per step.
 
 ## Deployment
 
@@ -170,20 +199,22 @@ Third-party software licenses:
 Any future robot model must have a verified license and attribution before inclusion. When no
 suitable licensed model exists, the simulator keeps an original placeholder and labels it.
 
-## Testing performed (v0.2)
+## Testing performed (v0.3)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **19 tests passed**:
+- `npm test` — **25 tests passed**:
   - formatting helpers,
   - Rapier drivetrain acceleration, top speed, braking, strafe, yaw limit and wall collision,
   - match phases, HUB alternation, inactive-hub scoring, tower awards and win/loss/tie,
-  - FUEL intake, ballistic hub scoring and inactive-hub recycling using the real field colliders.
+  - FUEL intake, ballistic hub scoring and inactive-hub recycling using the real field colliders,
+  - AI collection/scoring states, stuck recovery, end-game climb decision, difficulty switching
+    and refusal to shoot at an inactive HUB.
 - `npm run build` — passed.
 - Headless Chromium smoke check (Playwright, software WebGL): no console/page errors, match
-  starts, the clock counts down, FUEL is collected, FUEL launches score in the HUB, the pause
-  overlay works, the results screen appears after the match ends, and Play Again resets the
-  clock and score.
+  starts, the clock counts down, FUEL is collected, FUEL launches score in the HUB, the AI
+  opponent is present and scores, the pause overlay works, the results screen appears after the
+  match ends with a win/loss headline, and Play Again resets the clock and score.
 
 ### Performance note
 
@@ -192,9 +223,12 @@ The headless test environment uses SwiftShader (CPU rendering) and reports ~10�
 been verified on real hardware. Physically the scene is small (one robot, 72 sphere bodies,
 static field), so rendering is expected to be the limiting factor.
 
-## Known limitations (v0.2)
+## Known limitations (v0.3)
 
-- No AI opponents yet; the solo match compares against a target rather than an opponent.
+- One AI opponent with a single fixed blue robot configuration; no defensive play, passing or
+  alliance-level strategy, and no robot-to-robot coordination.
+- The AI aims by rotating its chassis (no turret) and uses simple steering avoidance rather than
+  a full path planner.
 - No robot selection screen; one placeholder swerve configuration.
 - FUEL launch uses a gameplay shot solution rather than a flywheel/hood model.
 - Bumpers/chassis are simplified to one cuboid collider.
@@ -207,7 +241,7 @@ static field), so rendering is expected to be the limiting factor.
 
 ## Roadmap
 
-- **v0.3** Deterministic autonomous AI opponents with waypoint navigation, recovery, FUEL
+- **v0.3** ✅ Deterministic autonomous AI opponents with waypoint navigation, recovery, FUEL
   collection, scoring and difficulty levels.
 - **v0.4** Robot selection, distinct configurations, optional licensed model loading.
 - **v0.5** Free practice, scoring challenge, autonomous challenge, AI match, settings and

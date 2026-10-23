@@ -1,4 +1,9 @@
 import type { Snapshot } from '../sim/types'
+import {
+  AI_DIFFICULTY_ORDER,
+  AI_TUNING,
+  type AiDifficulty,
+} from '../sim/ai'
 
 const CONTROL_ROWS: Array<[string, string]> = [
   ['W / S', 'Drive forward / reverse'],
@@ -42,9 +47,13 @@ export function ErrorScreen({ message }: { message: string }) {
 export function StartScreen({
   snapshot,
   onStart,
+  difficulty,
+  onDifficulty,
 }: {
   snapshot: Snapshot
   onStart: () => void
+  difficulty: AiDifficulty
+  onDifficulty: (difficulty: AiDifficulty) => void
 }) {
   return (
     <div className="screen">
@@ -59,8 +68,8 @@ export function StartScreen({
               <span className="title-accent">FIELD</span>
             </h1>
             <p className="lead">
-              Play a full 2:40 REBUILT match. Collect FUEL, score in your HUB while it is active,
-              and dock at the TOWER before the buzzer.
+              Play a full 2:40 REBUILT match against an autonomous blue robot. Collect FUEL,
+              score in your HUB while it is active, and dock at the TOWER before the buzzer.
             </p>
             <ul className="feature-list">
               <li>
@@ -70,10 +79,32 @@ export function StartScreen({
                 <span className="feature-index">02</span> Active / inactive HUB shifts and a live clock
               </li>
               <li>
-                <span className="feature-index">03</span> {snapshot.game.field.lengthM.toFixed(2)} m ×{' '}
+                <span className="feature-index">03</span> Deterministic AI opponent with three difficulties
+              </li>
+              <li>
+                <span className="feature-index">04</span> {snapshot.game.field.lengthM.toFixed(2)} m ×{' '}
                 {snapshot.game.field.widthM.toFixed(2)} m field, built from the 2026 manual
               </li>
             </ul>
+
+            <div className="difficulty-block">
+              <span className="eyebrow">AI OPPONENT · DIFFICULTY</span>
+              <div className="difficulty-row">
+                {AI_DIFFICULTY_ORDER.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={`difficulty-btn ${difficulty === option ? 'is-active' : ''}`}
+                    onClick={() => onDifficulty(option)}
+                    data-testid={`difficulty-${option}`}
+                  >
+                    <strong>{AI_TUNING[option].label}</strong>
+                    <small>{AI_TUNING[option].blurb}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               className="btn btn-primary"
               onClick={onStart}
@@ -84,8 +115,8 @@ export function StartScreen({
               <span aria-hidden="true"> →</span>
             </button>
             <p className="fineprint start-note">
-              Solo match against a {snapshot.scoreLimit}-point target until AI opponents arrive in
-              the next milestone. Press Esc at any time to pause.
+              1v1 against Blue Vector (AI). Beat its score before the buzzer. Press Esc at any time
+              to pause.
             </p>
           </div>
 
@@ -119,8 +150,8 @@ export function StartScreen({
                   <strong>2:40</strong>
                 </div>
                 <div>
-                  <span>TARGET</span>
-                  <strong>{snapshot.scoreLimit}</strong>
+                  <span>OPPONENT</span>
+                  <strong>{snapshot.aiCount > 0 ? 'Blue AI' : 'None'}</strong>
                 </div>
               </div>
             </div>

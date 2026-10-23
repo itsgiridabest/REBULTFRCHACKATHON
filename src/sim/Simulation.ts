@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { REBUILT } from '../game/rebuilt'
 import { MatchController } from '../game/match'
 import type { FieldElement, GameDefinition } from '../game/types'
-import { getRobotSpec, DEFAULT_ROBOT_ID } from '../robots/specs'
+import { getRobotSpec, DEFAULT_ROBOT_ID, AI_ROBOT_SPEC } from '../robots/specs'
 import { formatClock, formatHeading } from '../lib/format'
 import { CAMERA, PHYSICS } from './config'
 import { buildField, type FieldBuild } from './field'
@@ -11,7 +11,13 @@ import { createScene, type SceneBundle } from './scene'
 import { InputController } from './input'
 import { Robot } from './robot'
 import { FuelManager } from './fuel'
+import { AiController, AI_TUNING, type AiDifficulty, type AiWorld } from './ai'
 import type { MatchPhase, SimCallbacks, Snapshot } from './types'
+
+interface AiUnit {
+  robot: Robot
+  brain: AiController
+}
 
 let rapierReady: Promise<void> | null = null
 async function ensureRapier(): Promise<void> {
@@ -32,7 +38,10 @@ export class Simulation {
   private readonly fuel: FuelManager
   private readonly callbacks: SimCallbacks
   private readonly game: GameDefinition
+  private readonly aiUnits: AiUnit[]
+  private readonly aiWorld: AiWorld
   private readonly towers = new Map<string, FieldElement>()
+  private difficulty: AiDifficulty = 'normal'
 
   private status: Snapshot['status'] = 'ready'
   private raf = 0
@@ -60,6 +69,7 @@ export class Simulation {
     world: RAPIER.World,
     field: FieldBuild,
     robots: Robot[],
+    aiUnits: AiUnit[],
     match: MatchController,
     fuel: FuelManager,
     game: GameDefinition,
@@ -70,10 +80,12 @@ export class Simulation {
     this.field = field
     this.robots = robots
     this.player = robots[0]!
+    this.aiUnits = aiUnits
     this.match = match
     this.fuel = fuel
     this.game = game
     this.callbacks = callbacks
+    this.aiWorld = { game, match, fuel, robots }
     for (const element of game.elements) {
       if (element.kind === 'tower' && element.team !== 'neutral') {
         this.towers.set(element.team, element)
@@ -94,7 +106,9 @@ export class Simulation {
     const field = buildField(world, sceneBundle.scene, game)
     const spec = getRobotSpec(robotId)
     const player = new Robot(world, sceneBundle.scene, spec, 'red', game.starts.red)
-    const match = new MatchController(game, false)
+    const aiRobot = new Robot(world, sceneBundle.scene, AI_ROBOT_SPEC, 'blue', game.starts.blue)
+    const aiBrain = new AiController(aiRobot, game, 'normal')
+    const match = new MatchController(game, true)
 
     let simulation: Simulation | null = null
     const fuel = new FuelManager(world, sceneBundle.scene, game, {
@@ -122,7 +136,8 @@ export class Simulation {
       sceneBundle,
       world,
       field,
-      [player],
+      [player, aiRobot],
+      [{ robot: aiRobot, brain: aiBrain }],
       match,
       fuel,
       game,
@@ -202,6 +217,14 @@ export class Simulation {
   private stepFixed(dt: number): void {
     if (this.input.isDown('KeyF')) this.fuel.tryLaunch(this.player)
 
+    for (const unit of this.aiUnits) {
+      unit.brain.update(dt, this.aiWorld)
+      if (unit.brain.wantsLaunch()) {
+        this.fuel.tryLaunch(unit.robot)
+        unit.brain.clearLaunch()
+      }
+    }
+
     for (const robot of this.robots) {
       if (robot === this.player) robot.setCommand(this.input.command())
       robot.step(dt)
@@ -273,7 +296,7 @@ export class Simulation {
       }
       const pose = robot.getPose()
       const towardField = tower.x < 0 ? 1 : -1
-      const zoneCenterX = tower.x + towardField * (this.game.tower.zoneDepthM / 2 + 0.1)
+      const zoneCenterX = tower.x + towardField * (this.game.tower.zoneDepthM / 2 + 0.3)
       const insideX = Math.abs(pose.x - zoneCenterX) < this.game.tower.zoneDepthM / 2 + 0.35
       const insideZ = Math.abs(pose.z - tower.z) < 0.85
       if (insideX && insideZ && pose.speedMs < 0.45) {
@@ -338,6 +361,7 @@ export class Simulation {
     for (const robot of this.robots) this.fuel.releaseHeld(robot)
     this.fuel.reset()
     for (const robot of this.robots) robot.reset(this.game.starts[robot.team])
+    for (const unit of this.aiUnits) unit.brain.reset()
     this.match.start()
     this.lastPhase = 'auto'
     this.status = 'running'
@@ -357,6 +381,7 @@ export class Simulation {
       robot.reset(this.game.starts[robot.team])
     }
     this.fuel.reset()
+    for (const unit of this.aiUnits) unit.brain.reset()
     this.match.reset()
     this.lastPhase = 'none'
     this.status = 'ready'
@@ -402,6 +427,12 @@ export class Simulation {
     this.field.setGridVisible(visible)
   }
 
+  setDifficulty(difficulty: AiDifficulty): void {
+    this.difficulty = difficulty
+    for (const unit of this.aiUnits) unit.brain.setDifficulty(difficulty)
+    this.notify(`AI difficulty: ${AI_TUNING[difficulty].label}`, 'info', 2)
+  }
+
   private notify(text: string, tone: 'info' | 'good' | 'warn' = 'info', seconds = 2.4): void {
     this.message = { text, tone, until: performance.now() + seconds * 1000 }
     this.emit()
@@ -438,7 +469,8 @@ export class Simulation {
       message: this.message.text,
       messageTone: this.message.tone,
       outcome: match.outcome,
-      aiCount: 0,
+      aiCount: this.aiUnits.length,
+      difficulty: AI_TUNING[this.difficulty].label,
       climbProgress:
         this.game.tower.climbHoldS > 0
           ? Math.min(1, this.player.climbProgress / this.game.tower.climbHoldS)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Simulation } from './sim/Simulation'
 import type { Snapshot } from './sim/types'
+import type { AiDifficulty } from './sim/ai'
 import { Hud } from './ui/Hud'
 import {
   ErrorScreen,
@@ -15,6 +16,7 @@ export default function App() {
   const simulationRef = useRef<Simulation | null>(null)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [difficulty, setDifficulty] = useState<AiDifficulty>('normal')
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -73,6 +75,12 @@ export default function App() {
     simulationRef.current?.returnToMenu()
   }
 
+  const changeDifficulty = (next: AiDifficulty) => {
+    setDifficulty(next)
+    simulationRef.current?.setDifficulty(next)
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+
   const showStart = snapshot?.status === 'ready'
   const showPause = snapshot?.status === 'paused'
   const showResults = snapshot?.status === 'finished'
@@ -88,7 +96,14 @@ export default function App() {
 
       {!snapshot && !error && <LoadingScreen />}
       {error && <ErrorScreen message={error} />}
-      {snapshot && showStart && <StartScreen snapshot={snapshot} onStart={start} />}
+      {snapshot && showStart && (
+        <StartScreen
+          snapshot={snapshot}
+          onStart={start}
+          difficulty={difficulty}
+          onDifficulty={changeDifficulty}
+        />
+      )}
       {snapshot && showPause && (
         <PauseScreen onResume={resume} onReset={reset} />
       )}

@@ -110,6 +110,66 @@ body {
   letter-spacing: 0.12em;
 }
 
+.opponent-line {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: #6f93b3;
+}
+
+.difficulty-block {
+  margin: 0 0 22px;
+}
+
+.difficulty-block .eyebrow {
+  margin-bottom: 8px;
+}
+
+.difficulty-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.difficulty-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 11px;
+  text-align: left;
+  border: 1px solid rgba(140, 180, 205, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.difficulty-btn strong {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+
+.difficulty-btn small {
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.difficulty-btn:hover {
+  border-color: rgba(140, 180, 205, 0.45);
+}
+
+.difficulty-btn.is-active {
+  border-color: rgba(61, 123, 255, 0.7);
+  background: rgba(61, 123, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(61, 123, 255, 0.2);
+}
+
+.difficulty-btn.is-active small {
+  color: #c4d7e7;
+}
+
 .score-block {
   display: flex;
   align-items: center;
@@ -770,6 +830,10 @@ h1 {
 }
 
 @media (max-width: 880px) {
+  .difficulty-row {
+    grid-template-columns: 1fr;
+  }
+
   .start-grid {
     grid-template-columns: 1fr;
     gap: 24px;

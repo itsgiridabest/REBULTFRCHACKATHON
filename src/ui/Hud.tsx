@@ -37,6 +37,11 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             <strong>{snapshot.robotName}</strong>
             <span className="muted"> · {snapshot.robotId.includes('tank') ? 'TANK' : 'SWERVE'}</span>
           </div>
+          <div className="opponent-line">
+            {snapshot.aiCount > 0
+              ? `VS ${snapshot.aiCount} AI · ${snapshot.difficulty}`
+              : 'SOLO RUN'}
+          </div>
         </div>
 
         <div className="score-block">

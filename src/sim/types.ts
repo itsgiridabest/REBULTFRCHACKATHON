@@ -80,6 +80,7 @@ export interface Snapshot {
   messageTone: 'info' | 'good' | 'warn'
   outcome: MatchOutcome
   aiCount: number
+  difficulty: string
   climbProgress: number
   fps: number
   gameName: string

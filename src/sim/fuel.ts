@@ -108,6 +108,31 @@ export class FuelManager {
     return { body, mesh, mode: 'field', owner: null, respawnIn: 0 }
   }
 
+  /** Nearest available (on-field) FUEL, used by the AI at decision frequency. */
+  nearestPiece(x: number, z: number, maxDistance: number): { x: number; z: number } | null {
+    let bestDistance = maxDistance * maxDistance
+    let best: { x: number; z: number } | null = null
+    for (const ball of this.balls) {
+      if (ball.mode !== 'field') continue
+      const position = ball.body.translation()
+      if (position.y > 0.8) continue
+      const dx = position.x - x
+      const dz = position.z - z
+      const distance = dx * dx + dz * dz
+      if (distance < bestDistance) {
+        bestDistance = distance
+        best = { x: position.x, z: position.z }
+      }
+    }
+    return best
+  }
+
+  availableCount(): number {
+    let count = 0
+    for (const ball of this.balls) if (ball.mode === 'field') count += 1
+    return count
+  }
+
   update(dt: number, robots: Robot[]): void {
     for (const [robot, cooldown] of this.launchCooldowns) {
       const next = cooldown - dt
