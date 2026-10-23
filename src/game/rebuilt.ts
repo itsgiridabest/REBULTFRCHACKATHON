@@ -38,9 +38,10 @@ function createElements(): FieldElement[] {
   // One DEPOT per alliance along the alliance wall.
   elements.push(...mirrored('depot', 'depot', HALF_LENGTH - 0.55, -2.6, [0.686, 0.05, 1.07]))
 
-  // TRENCHES connect each guardrail to a BUMP.
-  elements.push(...mirrored('trench-n', 'trench', HUB_X, 3.29, [1.194, 1.022, 1.485]))
-  elements.push(...mirrored('trench-s', 'trench', HUB_X, -3.29, [1.194, 1.022, 1.485]))
+  // TRENCHES connect each guardrail to a BUMP: 65.65 in (1.668 m) across the
+  // field, 47 in (1.194 m) along it, 40.25 in (1.022 m) tall.
+  elements.push(...mirrored('trench-n', 'trench', HUB_X, 3.29, [1.194, 1.022, 1.668]))
+  elements.push(...mirrored('trench-s', 'trench', HUB_X, -3.29, [1.194, 1.022, 1.668]))
 
   // OUTPOSTS occupy the corners of the alliance walls.
   elements.push(...mirrored('outpost', 'outpost', HALF_LENGTH - 0.42, -3.62, [0.84, 1.0, 0.84]))
@@ -76,7 +77,8 @@ export const REBUILT: GameDefinition = {
     count: 240,
     // 8 FUEL per robot is the maximum a drive team may preload (up to 48 total).
     preload: 8,
-    color: 0xffd23f,
+    // FUEL is a high-visibility orange foam sphere so it reads on gray carpet.
+    color: 0xffa62b,
     spawnZones: [
       // Neutral zone: the corral is a 5.23 m wide, 1.83 m deep band on the
       // center line, split at the CENTER LINE (the sim uses one jittered field).

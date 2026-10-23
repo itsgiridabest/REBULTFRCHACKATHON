@@ -10,7 +10,7 @@ const CONTROL_ROWS: Array<[string, string]> = [
   ['A / D', 'Strafe left / right'],
   ['Q / E', 'Rotate counter-clockwise / clockwise'],
   ['F', 'Spin up the flywheel and fire'],
-  ['C', 'Cycle chase / driver station / onboard'],
+  ['C', 'Cycle chase / strategic / onboard / driver station'],
   ['R', 'Reset to the starting line'],
   ['Space', 'Emergency stop'],
   ['Esc', 'Pause / resume'],

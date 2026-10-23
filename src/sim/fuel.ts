@@ -23,7 +23,8 @@ type FuelMode = 'field' | 'held' | 'shot' | 'processing' | 'queued'
 
 interface FuelBall {
   body: RAPIER.RigidBody
-  mesh: THREE.Mesh
+  /** Stable slot in the shared FUEL InstancedMesh. */
+  slot: number
   mode: FuelMode
   owner: TeamId | null
   respawnIn: number
@@ -132,7 +133,13 @@ export class FuelManager {
   private readonly callbacks: FuelCallbacks
   private readonly geometry: THREE.SphereGeometry
   private readonly material: THREE.MeshStandardMaterial
+  /** One draw call for every FUEL on the field, in the hoppers and in flight. */
+  private readonly instances: THREE.InstancedMesh
   private readonly balls: FuelBall[] = []
+  /** Reused per-instance scratch; nothing is allocated in the render loop. */
+  private readonly scratch = new THREE.Object3D()
+  private readonly instanceMatrix = new THREE.Matrix4()
+  private readonly heldOffset = new THREE.Vector3()
   private readonly held = new Map<Robot, FuelBall[]>()
   private readonly launchCooldowns = new Map<Robot, number>()
   /** Minimum spacing between FUEL leaving a HUB's exits, per alliance. */
@@ -153,19 +160,39 @@ export class FuelManager {
     this.game = game
     this.callbacks = callbacks
     this.hubs = game.elements.filter((element) => element.kind === 'hub')
-    this.geometry = new THREE.SphereGeometry(game.piece.radiusM, 14, 10)
+    this.geometry = new THREE.SphereGeometry(game.piece.radiusM, 16, 12)
+    // High-vis orange foam, warm enough to read against grey carpet in a dark
+    // arena. The faint emissive keeps a piece visible in shadow without making
+    // it look like a lamp.
     this.material = new THREE.MeshStandardMaterial({
       color: game.piece.color,
-      roughness: 0.72,
+      roughness: 0.6,
       metalness: 0.02,
-      emissive: 0x332300,
-      emissiveIntensity: 0.55,
+      emissive: 0x3a1c00,
+      emissiveIntensity: 0.4,
     })
+
+    const slots = Math.max(1, game.piece.count)
+    this.instances = new THREE.InstancedMesh(this.geometry, this.material, slots)
+    this.instances.name = 'fuel'
+    this.instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.instances.castShadow = true
+    this.instances.receiveShadow = false
+    // Bounds are hand-set because instance matrices change every frame: a
+    // sphere that covers the whole field means the batch is never culled while
+    // any piece is visible, and three does not have to recompute it.
+    this.instances.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 11)
+    this.instances.frustumCulled = true
+    this.scene.add(this.instances)
+    // Start every slot parked off-stage so no instance flashes at the origin.
+    for (let slot = 0; slot < slots; slot += 1) this.hideSlot(slot)
+    this.instances.instanceMatrix.needsUpdate = true
 
     this.buildSpawnPoints()
     for (let i = 0; i < game.piece.count; i += 1) {
       this.balls.push(this.createBall(i))
     }
+    this.syncInstances()
   }
 
   private buildSpawnPoints(): void {
@@ -191,14 +218,9 @@ export class FuelManager {
         .setRestitution(0.34),
       body,
     )
-    const mesh = new THREE.Mesh(this.geometry, this.material)
-    mesh.position.set(spawn.x, spawn.y, spawn.z)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    this.scene.add(mesh)
     return {
       body,
-      mesh,
+      slot: index,
       mode: 'field',
       owner: null,
       respawnIn: 0,
@@ -343,10 +365,6 @@ export class FuelManager {
         continue
       }
 
-      ball.mesh.position.set(position.x, position.y, position.z)
-      const rotation = ball.body.rotation()
-      ball.mesh.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w)
-
       if (ball.mode === 'field') {
         for (const robot of robots) {
           if (robot.estop) continue
@@ -379,6 +397,8 @@ export class FuelManager {
       ball.prevY = position.y
       ball.prevZ = position.z
     }
+
+    this.syncInstances()
   }
 
   private hubFootprint(ball: FuelBall): boolean {
@@ -446,33 +466,71 @@ export class FuelManager {
     ball.mode = 'held'
     ball.owner = null
     ball.body.setEnabled(false)
-    robot.mesh.group.add(ball.mesh)
-    ball.mesh.castShadow = false
-    this.positionHeld(robot)
     robot.heldFuel = list.length
+    this.syncInstances()
     if (!silent) this.callbacks.onCollect?.(robot.team)
   }
 
-  /** Pack held FUEL into the hopper in layers, so 30-50 piece hoppers fit. */
-  private positionHeld(robot: Robot): void {
-    const list = this.held.get(robot)
-    if (!list) return
+  /**
+   * Write every ball's transform into the shared instance buffer. Field, shot
+   * and processing pieces follow their physics body; held pieces are packed
+   * into the robot's hopper in layers, in the robot's frame, so a 50-FUEL dumper
+   * shows a visibly full cage; queued pieces are parked out of sight.
+   */
+  private syncInstances(): void {
+    for (const ball of this.balls) {
+      if (ball.mode === 'held') continue
+      if (ball.mode === 'queued') {
+        this.hideSlot(ball.slot)
+        continue
+      }
+      const position = ball.body.translation()
+      const rotation = ball.body.rotation()
+      this.scratch.position.set(position.x, position.y, position.z)
+      this.scratch.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w)
+      this.scratch.scale.setScalar(1)
+      this.scratch.updateMatrix()
+      this.instances.setMatrixAt(ball.slot, this.scratch.matrix)
+    }
+
     const perLayer = 16
     const spacing = 0.118
-    for (let i = 0; i < list.length; i += 1) {
-      const ball = list[i]
-      if (!ball) continue
-      const layer = Math.floor(i / perLayer)
-      const index = i % perLayer
-      const column = index % 4
-      const row = Math.floor(index / 4)
-      ball.mesh.position.set(
-        (column - 1.5) * spacing,
-        0.24 + layer * spacing,
-        -0.15 + (row - 1.5) * spacing,
-      )
-      ball.mesh.quaternion.identity()
+    for (const [robot, list] of this.held) {
+      const group = robot.mesh.group
+      // Held pieces used to be parented to the chassis group; composing the same
+      // hopper offsets with its world matrix reproduces that exactly.
+      group.updateWorldMatrix(true, false)
+      for (let i = 0; i < list.length; i += 1) {
+        const ball = list[i]
+        if (!ball) continue
+        const layer = Math.floor(i / perLayer)
+        const index = i % perLayer
+        const column = index % 4
+        const row = Math.floor(index / 4)
+        this.heldOffset.set(
+          (column - 1.5) * spacing,
+          0.24 + layer * spacing,
+          -0.15 + (row - 1.5) * spacing,
+        )
+        this.scratch.position.copy(this.heldOffset)
+        this.scratch.quaternion.identity()
+        this.scratch.scale.setScalar(1)
+        this.scratch.updateMatrix()
+        this.instanceMatrix.multiplyMatrices(group.matrixWorld, this.scratch.matrix)
+        this.instances.setMatrixAt(ball.slot, this.instanceMatrix)
+      }
     }
+
+    this.instances.instanceMatrix.needsUpdate = true
+  }
+
+  /** Park an unused instance below the field at a sub-pixel scale. */
+  private hideSlot(slot: number): void {
+    this.scratch.position.set(0, -40, 0)
+    this.scratch.quaternion.identity()
+    this.scratch.scale.setScalar(0.0001)
+    this.scratch.updateMatrix()
+    this.instances.setMatrixAt(slot, this.scratch.matrix)
   }
 
   /** Current shot quality, used by the HUD and by the AI. */
@@ -553,7 +611,7 @@ export class FuelManager {
     // Feed rate is a robot property: a drum dumps a volley, a turret fires
     // one piece at a time.
     this.launchCooldowns.set(robot, Math.max(0.08, robot.spec.shotIntervalS))
-    this.positionHeld(robot)
+    this.syncInstances()
     this.callbacks.onLaunch?.(robot.team)
     return true
   }
@@ -570,11 +628,6 @@ export class FuelManager {
     ball.respawnIn = 0
     ball.shotTime = 0
     ball.exitTeam = null
-    ball.mesh.removeFromParent()
-    this.scene.add(ball.mesh)
-    ball.mesh.visible = true
-    ball.mesh.castShadow = true
-    ball.mesh.position.set(muzzleX, MUZZLE_Y, muzzleZ)
 
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x: muzzleX, y: MUZZLE_Y, z: muzzleZ }, true)
@@ -727,10 +780,6 @@ export class FuelManager {
       const ball = this.balls[i]
       if (!ball) continue
       const spawn = this.spawnPoints[i] ?? { x: 0, y: 0.09, z: 0 }
-      ball.mesh.removeFromParent()
-      this.scene.add(ball.mesh)
-      ball.mesh.visible = true
-      ball.mesh.castShadow = true
       ball.mode = 'field'
       ball.owner = null
       ball.respawnIn = 0
@@ -741,11 +790,11 @@ export class FuelManager {
       ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
       ball.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       ball.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
-      ball.mesh.position.set(spawn.x, spawn.y, spawn.z)
       ball.prevX = spawn.x
       ball.prevY = spawn.y
       ball.prevZ = spawn.z
     }
+    this.syncInstances()
   }
 
   private queueRespawn(ball: FuelBall, seconds: number): void {
@@ -753,10 +802,8 @@ export class FuelManager {
     ball.owner = null
     ball.respawnIn = seconds
     ball.shotTime = 0
-    ball.mesh.visible = false
     ball.body.setEnabled(false)
-    ball.mesh.removeFromParent()
-    this.scene.add(ball.mesh)
+    this.hideSlot(ball.slot)
   }
 
   private placeBall(ball: FuelBall, x: number, y: number, z: number): void {
@@ -769,9 +816,6 @@ export class FuelManager {
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
     ball.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     ball.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
-    ball.mesh.position.set(x, y, z)
-    ball.mesh.visible = true
-    ball.mesh.castShadow = true
     ball.prevX = x
     ball.prevY = y
     ball.prevZ = z
@@ -814,9 +858,6 @@ export class FuelManager {
       },
       true,
     )
-    ball.mesh.position.set(x, y, exitZ)
-    ball.mesh.visible = true
-    ball.mesh.castShadow = true
     ball.prevX = x
     ball.prevY = y
     ball.prevZ = exitZ
@@ -844,10 +885,11 @@ export class FuelManager {
 
   dispose(): void {
     for (const ball of this.balls) {
-      ball.mesh.removeFromParent()
       this.world.removeRigidBody(ball.body)
     }
     this.balls.length = 0
+    this.instances.removeFromParent()
+    this.instances.dispose()
     this.geometry.dispose()
     this.material.dispose()
   }

@@ -252,10 +252,11 @@ export function buildField(
   group.add(arenaFloor)
 
   const carpetTexture = noiseTexture()
+  // Low-pile event carpet: neutral warm gray, never tinted with alliance color.
   const carpet = new THREE.Mesh(
     new THREE.PlaneGeometry(game.field.lengthM, game.field.widthM),
     new THREE.MeshStandardMaterial({
-      color: 0x5a646d,
+      color: 0x77797a,
       map: carpetTexture,
       roughness: 0.98,
       metalness: 0.02,
@@ -266,36 +267,42 @@ export function buildField(
   group.add(carpet)
   addCollider(halfLength + 2, 0.05, halfWidth + 2, 0, -0.05, 0, 0.9, 0.02)
 
-  for (const [team, x] of [
-    ['red', -halfLength + 2.015],
-    ['blue', halfLength - 2.015],
-  ] as const) {
-    const tint = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.03, game.field.widthM),
-      new THREE.MeshBasicMaterial({
-        color: TEAM_COLORS[team],
-        transparent: true,
-        opacity: 0.09,
-        depthWrite: false,
-      }),
-    )
-    tint.rotation.x = -Math.PI / 2
-    tint.position.set(x, 0.008, 0)
-    group.add(tint)
-  }
-
-  // Field tape: center line, robot starting lines and neutral-zone hashes.
-  const tape = material(0xdde7ed, 1, 0.02)
-  addPlane(group, tape, 0.055, game.field.widthM, 0, 0)
+  // Field markings are 2 in (0.051 m) gaffer tape on neutral carpet, exactly
+  // as on the real field: a white CENTER LINE, red/blue ROBOT STARTING LINES at
+  // the ALLIANCE ZONE edge, a white HUMAN STARTING LINE 24 in off each wall and
+  // alliance-area boundary tape. No broad alliance-colored floor zones.
+  const TAPE = 0.051
+  const tape = material(0xe4eaef, 1, 0.02)
+  addPlane(group, tape, TAPE, game.field.widthM, 0, 0)
   for (const [team, x] of [
     ['red', -halfLength + 4.03],
     ['blue', halfLength - 4.03],
   ] as const) {
-    addPlane(group, material(TEAM_COLORS[team], 0.9, 0.05), 0.095, game.field.widthM, x, 0)
+    addPlane(group, material(TEAM_COLORS[team], 0.9, 0.05), TAPE, game.field.widthM, x, 0)
+  }
+  // White HUMAN STARTING LINE, 24 in (0.61 m) off each ALLIANCE WALL.
+  for (const side of [-1, 1] as const) {
+    addPlane(group, tape, TAPE, game.field.widthM - 0.5, side * (halfLength - 0.61), 0)
+  }
+  for (const [team, side] of [
+    ['red', -1],
+    ['blue', 1],
+  ] as const) {
+    for (const edge of [-1, 1] as const) {
+      // Alliance-area boundary tape, perpendicular to the driver stations.
+      addPlane(
+        group,
+        material(TEAM_COLORS[team], 0.9, 0.05),
+        1.55,
+        TAPE,
+        side * (halfLength - 0.9),
+        edge * (halfWidth - 1.42),
+      )
+    }
   }
   for (const x of [-6.2, -2.1, 2.1, 6.2]) {
     for (const z of [-halfWidth + 0.45, halfWidth - 0.45]) {
-      addPlane(group, material(0xcdd8df, 0.95, 0.02), 0.5, 0.04, x, z)
+      addPlane(group, tape, 0.5, 0.04, x, z)
     }
   }
 
@@ -332,15 +339,16 @@ export function buildField(
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  // 20 in (0.508 m) clear polycarbonate between aluminium rails, on posts.
   for (const side of [-1, 1] as const) {
     const z = side * (halfWidth + 0.07)
-    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.06, 0.1, 0, 0.03, z)
-    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.052, 0.1, 0, 0.53, z)
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(game.field.lengthM, 0.47), glassMaterial)
-    panel.position.set(0, 0.28, z)
+    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.056, 0.1, 0, 0.028, z)
+    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.05, 0.1, 0, 0.483, z)
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(game.field.lengthM, 0.4), glassMaterial)
+    panel.position.set(0, 0.25, z)
     group.add(panel)
     for (let x = -halfLength; x <= halfLength + 0.01; x += 1.85) {
-      addBox(group, railMaterial, 0.06, 0.5, 0.1, x, 0.28, z)
+      addBox(group, railMaterial, 0.055, 0.46, 0.1, x, 0.24, z)
     }
     addCollider(halfLength + 0.15, 0.35, 0.07, 0, 0.35, z, 0.4, 0.15)
   }
@@ -355,17 +363,19 @@ export function buildField(
     addBox(group, material(TEAM_COLORS[team], 0.45, 0.35), 0.15, 0.075, game.field.widthM, x, 1.03, 0)
     addCollider(0.08, 0.6, halfWidth + 0.1, x, 0.6, 0, 0.5, 0.08)
 
+    // Three DRIVER STATIONS per wall: a 36.8 in (0.935 m) diamond-plate base,
+    // a 42 in (1.067 m) clear sheet and a top rail.
     for (const stationZ of [-2.85, -0.95, 1.0]) {
       const sx = x + outward * 0.52
-      addBox(group, material(0x4b555f, 0.5, 0.6), 0.5, 0.94, 1.72, sx, 0.47, stationZ)
+      addBox(group, material(0x4b555f, 0.5, 0.6), 0.5, 0.935, 1.72, sx, 0.4675, stationZ)
       const clear = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.72, 0.86),
+        new THREE.PlaneGeometry(1.72, 1.067),
         glassMaterial,
       )
       clear.rotation.y = Math.PI / 2
-      clear.position.set(sx, 1.38, stationZ)
+      clear.position.set(sx, 1.4685, stationZ)
       group.add(clear)
-      addBox(group, railMaterial, 0.06, 0.06, 1.78, sx, 1.82, stationZ)
+      addBox(group, railMaterial, 0.06, 0.06, 1.78, sx, 2.03, stationZ)
       // Operator console shelf and monitor.
       addBox(group, material(0x2c353e, 0.55, 0.5), 0.36, 0.05, 1.7, sx + outward * 0.34, 1.02, stationZ)
       const screen = addBox(group, basic(0x2bd4ff), 0.03, 0.3, 0.52, sx + outward * 0.52, 1.22, stationZ)
@@ -373,14 +383,14 @@ export function buildField(
       // Team sign mounted on the field-facing side of the alliance wall.
       addBox(group, material(0xe8eef2, 1, 0.02), 0.04, 0.32, 1.42, x - outward * 0.09, 0.76, stationZ)
       addBox(group, material(TEAM_COLORS[team], 0.4, 0.3), 0.05, 0.05, 1.42, x - outward * 0.09, 0.95, stationZ)
-      // LED stack: two alliance lights and an amber E-stop light.
+      // LED stack: two alliance robot-status lights above an amber E-stop.
       for (const [index, color] of [
         [0, TEAM_COLORS[team]],
         [1, TEAM_COLORS[team]],
         [2, 0xffb347],
       ] as const) {
         const led = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), basic(color))
-        led.position.set(sx - outward * 0.05, 2.0 - index * 0.11, stationZ)
+        led.position.set(sx - outward * 0.05, 2.16 - index * 0.11, stationZ)
         group.add(led)
       }
     }
@@ -472,6 +482,35 @@ export function buildField(
       addBox(group, trim, 0.035, 0.055, d, el.x + w / 2 + 0.018, y, el.z)
     }
 
+    // Chamfered top faces, where the real HUB carries its DMX light bars.
+    const bevel = material(0x333d47, 0.5, 0.45)
+    for (const face of [-1, 1] as const) {
+      const across = addBox(
+        group,
+        bevel,
+        w + 0.016,
+        0.1,
+        0.014,
+        el.x,
+        h - 0.072,
+        el.z + face * (d / 2 - 0.03),
+      )
+      across.rotation.x = face * 0.72
+      across.castShadow = false
+      const along = addBox(
+        group,
+        bevel,
+        0.014,
+        0.1,
+        d + 0.016,
+        el.x + face * (w / 2 - 0.03),
+        h - 0.072,
+        el.z,
+      )
+      along.rotation.z = -face * 0.72
+      along.castShadow = false
+    }
+
     // Top deck with the hexagonal opening.
     const plate = new THREE.Mesh(
       hubTopPlate(w, d, openingRadius + 0.01),
@@ -559,8 +598,9 @@ export function buildField(
     }
     for (const face of [-1, 1] as const) {
       for (const offset of [-0.27, 0.27]) {
-        addTag(el.x + offset, 1.12, el.z + face * (d / 2 + 0.012), face > 0 ? 0 : Math.PI)
-        addTag(el.x + face * (w / 2 + 0.012), 1.12, el.z + offset, face > 0 ? Math.PI / 2 : -Math.PI / 2)
+        // Tag centers are 44.25 in (1.124 m) above the carpet.
+        addTag(el.x + offset, 1.124, el.z + face * (d / 2 + 0.012), face > 0 ? 0 : Math.PI)
+        addTag(el.x + face * (w / 2 + 0.012), 1.124, el.z + offset, face > 0 ? Math.PI / 2 : -Math.PI / 2)
       }
     }
 
@@ -647,10 +687,11 @@ export function buildField(
     addCollider(0.495, 0.05, 0.574, el.x, 0.05, el.z, 0.6, 0.1)
 
     for (const dz of [-0.41, 0.41]) {
-      addBox(group, trim, 0.084, 1.831, 0.089, el.x, 0.965, el.z + dz)
+      // Alliance-colored powder-coated uprights, inside the 1.988 m envelope.
+      addBox(group, trim, 0.084, 1.93, 0.089, el.x, 0.99, el.z + dz)
       addCollider(0.042, 0.915, 0.045, el.x, 0.915, el.z + dz, 0.5, 0.1)
       // Upright LED strip.
-      const led = addBox(group, basic(TEAM_COLORS[team]), 0.02, 1.7, 0.03, el.x + towardField * 0.045, 0.96, el.z + dz)
+      const led = addBox(group, basic(TEAM_COLORS[team]), 0.02, 1.78, 0.03, el.x + towardField * 0.045, 1.0, el.z + dz)
       led.castShadow = false
     }
     for (const y of [0.686, 1.143, 1.6]) {
@@ -674,6 +715,9 @@ export function buildField(
     }
     addBox(group, material(0xf4f7f8, 0.9, 0), 0.02, 0.2, 0.2, el.x - towardField * 0.585, 0.56, el.z)
     addBox(group, material(0x0b0f12, 0.9, 0), 0.01, 0.13, 0.13, el.x - towardField * 0.6, 0.56, el.z)
+    // Second fiducial on the TOWER WALL, higher up.
+    addBox(group, material(0xf4f7f8, 0.9, 0), 0.02, 0.2, 0.2, el.x - towardField * 0.585, 1.62, el.z)
+    addBox(group, material(0x0b0f12, 0.9, 0), 0.01, 0.13, 0.13, el.x - towardField * 0.6, 1.62, el.z)
 
     // Docking zone on the carpet.
     const zoneMaterial = new THREE.MeshBasicMaterial({
@@ -702,8 +746,9 @@ export function buildField(
       [barrier, d, w / 2, 0],
       [barrier, d, -w / 2, 0],
     ] as const) {
-      addBox(group, material(0x5d6a75, 0.4, 0.7), bw, 0.045, bd, el.x + ox, 0.034, el.z + oz)
-      addBox(group, basic(TEAM_COLORS[team]), bw * 0.96, 0.012, 0.01, el.x + ox, 0.058, el.z + oz + Math.sign(oz) * 0.036)
+      // 3 in x 1 in steel barrier: about 1.125 in (0.029 m) installed height.
+      addBox(group, material(0x5d6a75, 0.4, 0.7), bw, 0.029, bd, el.x + ox, 0.039, el.z + oz)
+      addBox(group, basic(TEAM_COLORS[team]), bw * 0.96, 0.01, 0.008, el.x + ox, 0.054, el.z + oz + Math.sign(oz) * 0.036)
     }
   }
 
@@ -754,10 +799,14 @@ export function buildField(
     group.add(chute)
     addBox(group, material(0x070b0e, 1, 0.1), 0.04, 0.18, 0.7, el.x + inward * (w / 2 + 0.01), h * 0.72, el.z)
     addBox(group, basic(0xf2c230), 0.02, 0.14, 0.62, el.x + inward * (w / 2 + 0.035), h * 0.72, el.z)
-    addBox(group, material(0x070b0e, 1, 0.1), 0.04, 0.17, 0.72, el.x + inward * (w / 2 + 0.01), 0.13, el.z)
-    for (const dz of [-0.5, 0.5]) {
-      addBox(group, glassMaterial, 0.02, 0.21, 0.5, el.x + inward * 0.45, 0.105, el.z + dz)
+    // Robot-access opening: 32 x 7 in, bottom 1.88 in (0.048 m) off the carpet.
+    addBox(group, material(0x070b0e, 1, 0.1), 0.04, 0.178, 0.813, el.x + inward * (w / 2 + 0.01), 0.137, el.z)
+    // Low CORRAL panels (8.13 in / 0.206 m) around the OUTPOST base.
+    const corral = 0.206
+    for (const dz of [-0.478, 0.478]) {
+      addBox(group, glassMaterial, 0.955, corral, 0.018, el.x + inward * 0.12, corral / 2, el.z + dz)
     }
+    addBox(group, glassMaterial, 0.018, corral, 0.94, el.x + inward * 0.575, corral / 2, el.z)
     addBox(group, material(0xf4f7f8, 0.9, 0), 0.02, 0.2, 0.2, el.x + inward * (w / 2 + 0.02), 0.56, el.z)
     addBox(group, material(0x0b0f12, 0.9, 0), 0.01, 0.13, 0.13, el.x + inward * (w / 2 + 0.035), 0.56, el.z)
   }

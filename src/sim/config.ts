@@ -38,4 +38,8 @@ export const CAMERA = {
   speedPullbackM: 0.14,
   /** FOV widening at top speed, in degrees. */
   speedFovDeg: 5,
+  /** Vertical FOV of the top-down strategic camera. */
+  strategicFovDeg: 50,
+  /** Carpet margin left around the field in the strategic frame, in metres. */
+  strategicMarginM: 0.8,
 } as const

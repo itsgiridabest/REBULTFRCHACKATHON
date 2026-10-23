@@ -8,11 +8,15 @@ the clock or an AI opponent.
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.10 — a real autonomous period and a drum that dumps.** AUTO is now a
-scripted run: the robot drives itself, spends its preloads and starts collecting while driver
-input is locked, and the dumper throws a four-piece fan every drum cycle. Built on v0.9's fire
-lock and live HUB return, v0.8.1's drag-corrected shooting and v0.8's turret / dumper / cycler
-roster. Multiplayer is not implemented; see [Roadmap](#roadmap).
+**Current milestone: v0.11 — the visual asset rebuild.** Every field element is now modelled to
+the published 2026 REBUILT dimensions: 2 in gaffer-tape markings on neutral carpet, a 0.508 m
+polycarbonate guardrail, three driver stations per wall, chamfered HUB with its 1.059 m hex
+opening at 1.829 m, an alliance-colored TOWER with 0.686 / 1.143 / 1.600 m rungs, the correct
+1.668 m TRENCH span, the OUTPOST chute and corral, and the DEPOT barrier at its installed
+height. All 240 FUEL pieces draw through one instanced mesh, the robots are modular low-poly
+models with alliance bumper numerals, and a top-down strategic camera joins the third-person
+driving view. Built on v0.10's autonomous period and drum volley. Multiplayer is not
+implemented; see [Roadmap](#roadmap).
 
 ## Stack
 
@@ -199,11 +203,14 @@ FUEL is not magnetic — the intake is a front roller with a real mouth:
 
 | Preset | View |
 | --- | --- |
-| CHASE | Default broadcast chase camera with speed pull-back and FOV widening. |
-| DRIVER STN | Fixed 1.72 m seat behind the red alliance wall — the view a drive coach has. |
+| CHASE | Third-person driving camera: trails the robot with speed pull-back, velocity lead and FOV widening. |
+| STRATEGIC | Top-down overview of the whole 16.54 × 8.07 m field, framed from the aspect ratio so an end is never cropped. |
 | ONBOARD | 1.02 m robot's-eye view looking down the field, widening with speed. |
+| DRIVER STN | Fixed 1.72 m seat behind the red alliance wall — the view a drive coach has. |
 
-Press C to cycle. The active preset is shown in the HUD.
+Press C to cycle. The active preset is shown in the HUD. The strategic view is snap-framed on
+cycle so it never drifts, and its camera up-axis is laid along the field's long axis so both
+alliances read side by side.
 
 ## The game (REBUILT 2026, simplified)
 
@@ -318,7 +325,7 @@ src/
     robotMesh.ts          Swerve/tank modules, hopper, intake and flywheel geometry
     drivetrain.ts         Acceleration-limited holonomic drive + yaw servo + tank grip
     ballistics.ts         Shared lob solution and scoring-band maths
-    fuel.ts               FUEL staging, front-roller intake, launch, swept hub scoring
+    fuel.ts               FUEL staging, intake, launch, swept hub scoring, instanced render batch
     ai.ts                 Deterministic opponent state machine and difficulty tuning
     input.ts              Keyboard state and edge-triggered actions
     scene.ts              Renderer, tone mapping, shadows, lights, disposal
@@ -354,7 +361,11 @@ Key design decisions:
 - **HUB lights are a rule, not decoration.** `presentation.ts` derives active, 3-second warning,
   transition chase and off states from the match clock, and the field renders what it returns.
 - **React never runs per frame.** Snapshots are published at 10 Hz; rendering happens outside
-  React. FUEL meshes use one shared geometry and material.
+  React.
+- **FUEL is one instanced draw.** All 240 pieces share a single `InstancedMesh` with a stable
+  slot per ball: field, shot and processing pieces copy their body transform into the instance
+  buffer once per frame, unused slots are parked off-stage, and held pieces are composed with
+  the robot's hopper matrix so a full cage still looks full.
 - **Selection rebuilds once.** Robot and mode changes recreate the world from the same seed,
   which keeps match state unambiguous and costs one load on the start screen.
 - **Bounded simulation.** One player, at most one AI, 240 FUEL and sleeping ball bodies. AI
@@ -373,10 +384,23 @@ The app is a static Vite build, deployable on Vercel with no functions:
 
 ## Assets and licensing
 
-All robot and field geometry is **original placeholder geometry** created for this project.
-No CAD, textures, logos, team names, or other assets from FRC teams are included. Team 2910
-("Jack in the Bot") and Team 254 (The Cheesy Poofs) are not affiliated with this project;
-their robots are not reproduced here.
+All robot and field geometry is **original procedural geometry** created in code for this
+project. No CAD, STEP files, photographs, textures, logos, team names, or other assets from FRC
+teams are included. Team 2910 ("Jack in the Bot") and Team 254 (The Cheesy Poofs) are not
+affiliated with this project; their robots are not reproduced here.
+
+- **Field.** Layout and element dimensions were rebuilt from the published 2026 REBUILT
+  dimensions and the field dimension drawings (see [Research sources](#research-sources)), but
+  every mesh is generated from boxes, cylinders, wedges and extrusions. Hardware that the
+  published dimensions do not pin down — bracket detail, sponsor panels, cable runs — is
+  deliberately omitted rather than guessed from team CAD.
+- **FUEL.** A single 240-instance sphere batch; one geometry and one shared material, with the
+  orange emissive tint used for arena visibility.
+- **Robots.** Modular low-poly models built per archetype. The white bumper numerals (254, 973,
+  604) are fictional placeholders drawn at runtime onto a canvas texture, not any real team's
+  number. Bumper color, three numeral faces and the LED rails carry the alliance identity.
+- **No generated images.** The loading screen, menu, HUD and arena backdrop are CSS, inline SVG
+  and procedural three.js geometry, so there is no image asset to license or attribute.
 
 Third-party software licenses:
 
@@ -397,8 +421,15 @@ the official Game Manual; FIRST’s current manual and Team Updates remain autho
 - [2026 Game Manual §5 — ARENA](https://www.frcmanual.com/2026/arena): field and GUARDRAIL
 dimensions, HUB opening and HUB lighting table, BUMP/TRENCH/DEPOT/TOWER/OUTPOST dimensions,
 FUEL staging, AprilTags and the FMS audio-cue table.
+- [Official 2026 field dimension drawings (PDF)](https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-dimension-dwgs.pdf)
+and [2026 Game Manual PDF](https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf):
+the dimensioned field geometry used for the v0.11 rebuild.
 - [2026 Game Manual §6 — Game Details](https://www.frcmanual.com/2026/game-details): AUTO,
 TRANSITION and SHIFT timing, HUB activity, FUEL and TOWER scoring.
+- [2026 Game Manual — Robot Construction Rules (R411–R412)](https://www.frcmanual.com/2026/robot-construction-rules-(r)):
+bumper covers, the white numeral size and the three-location rule used for the robot models.
+- [FIRST carpet-sales post](https://community.firstinspires.org/team-carpet-sales): the Neyland
+II / Profusion 20 low-pile carpet behind the neutral-gray floor color.
 - [FIRST Playing Field resources](https://www.firstinspires.org/resources/library/frc/playing-field):
 official field drawings, CAD/STEP models and field tour videos.
 - [FIRST 2026 scoreboard and stream graphics](https://community.firstinspires.org/2026-scoreboard-and-live-stream-graphics):
@@ -438,11 +469,11 @@ These were reviewed for presentation and mechanics, not copied:
   and [Turret vs Big dumper](https://www.chiefdelphi.com/t/turret-vs-big-dumper/516220): the
   30–60 range and the volume-vs-flexibility trade-off.
 
-## Testing performed (v0.10)
+## Testing performed (v0.11)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **66 tests passed**:
+- `npm test` — **74 tests passed**:
   - formatting helpers;
   - Rapier drivetrain acceleration, top speed, braking, coasting, strafe, yaw limit, wall
     collision and tank no-strafe behaviour;
@@ -490,11 +521,15 @@ These were reviewed for presentation and mechanics, not copied:
     END GAME lights both;
   - server-rendered HUD, start, results, pause and loading screens (scoreboard test IDs, countdown,
     warning lamp, match-flow explainer, role badge/turret readout, AUTO/TELEOP/TOWER breakdown,
-    the `AUTO RUN · INPUT LOCKED` badge and the `VOLLEY 4` readout).
+    the `AUTO RUN · INPUT LOCKED` badge, the `VOLLEY 4` readout and every camera chip);
+  - the rebuilt visual assets, headlessly: the field constructs over 120 meshes, the corrected
+    1.668 m TRENCH span is in the game data, every FUEL slot renders above the carpet at full
+    scale through one `InstancedMesh`, and eight held pieces appear in the hopper after a preload.
 
-A browser smoke test was not re-run in the environment used for v0.8. The arena geometry and
-robot meshes are exercised by the physics tests in Node (no WebGL), but the new lighting, shadows
-and HUD should still be spot-checked in a GPU-backed browser before release.
+A browser smoke test was not re-run in the environment used for v0.11. The arena geometry, FUEL
+instance buffer and robot meshes are exercised in Node without WebGL (the assets test above), and
+`freebuff-preview` serves the page, but the new lighting rig, shadows, bumper numerals and the
+strategic camera framing should still be spot-checked in a GPU-backed browser before release.
 
 ### Performance note
 
@@ -528,10 +563,15 @@ bodies, static field), so rendering is expected to be the limiting factor.
   and chute piles and the neutral corral match the manual, but the density is lower.
 - Balls that leave the field are respawned in the neutral zone; there is no human-player
   re-feeding through the OUTPOST, and the OUTPOST CORRAL is decorative.
-- Bumpers/chassis are simplified to one cuboid collider; the detailed robot mesh is visual only.
-- Arena geometry is an original stylized interpretation: no official CAD, textures or logos,
-  static stands instead of an animated crowd, and no referee/FMS electronics.
-- Camera can pass through the alliance wall when reversing near a wall.
+- Bumpers/chassis are simplified to one cuboid collider; the detailed robot mesh is visual only,
+  and bumper numerals are fictional placeholders rather than a real team identity.
+- Arena geometry is dimensioned from the published field drawings but is still an original
+  stylized interpretation: no official CAD or textures, static stands instead of an animated
+  crowd, art-directed lighting rather than a measured venue rig, and no referee/FMS electronics.
+  Element finish choices the manual does not pin down (HUB shell, TRENCH panels) are neutral.
+- The strategic camera frames the whole field at once, so robots are small in that view; there is
+  no free orbit, zoom or picture-in-picture. The chase camera can still pass through the alliance
+  wall when reversing near a wall.
 - Statistics are local to one browser; there is no account, leaderboard or cloud sync.
 - Only the REBUILT game is configured; adding another season requires a new `GameDefinition`
   and a matching scoring-rule implementation in the lifecycle controller.
@@ -564,4 +604,8 @@ bodies, static field), so rendering is expected to be the limiting factor.
 - **v0.10** ✅ A real autonomous period (scripted routine for both robots, driver input locked,
   handoff at TRANSITION) and a four-piece dumper volley with a fanned spread, plus a match-mode
   HUB test suite that proves scoring, inactive-HUB refusal and the shift light schedule.
+- **v0.11** ✅ Visual asset rebuild against the published field dimensions: accurate HUB, TOWER,
+  OUTPOST, DEPOT, BUMP, TRENCH and guardrail geometry, taped carpet markings, driver stations,
+  one instanced draw for all FUEL, modular robot models with alliance bumper numerals, a
+  competition lighting rig and a top-down strategic camera.
 - **Multiplayer** after single-player is stable; architecture proposal only, not implemented.

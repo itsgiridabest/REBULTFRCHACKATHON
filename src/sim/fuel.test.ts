@@ -45,17 +45,38 @@ function runShot(world: RAPIER.World, fuel: FuelManager, robot: Robot, frames = 
   }
 }
 
-/** Visible FUEL pieces matching a horizontal window, used to follow one ball. */
+interface BallRef {
+  mesh: THREE.InstancedMesh
+  slot: number
+}
+
+const matrix = new THREE.Matrix4()
+const scratch = new THREE.Vector3()
+
+/**
+ * Visible FUEL pieces matching a horizontal window, used to follow one ball.
+ * All FUEL lives in one InstancedMesh, so a piece is an instance slot; unused
+ * slots are parked below the field at a sub-pixel scale.
+ */
 function ballAt(
   scene: THREE.Scene,
   inside: (x: number, z: number) => boolean,
-): THREE.Mesh | null {
+): BallRef | null {
   for (const child of scene.children) {
-    const mesh = child as THREE.Mesh
-    if (!mesh.isMesh || mesh.geometry?.type !== 'SphereGeometry' || !mesh.visible) continue
-    if (inside(mesh.position.x, mesh.position.z)) return mesh
+    if (!(child instanceof THREE.InstancedMesh)) continue
+    for (let slot = 0; slot < child.count; slot += 1) {
+      child.getMatrixAt(slot, matrix)
+      scratch.setFromMatrixPosition(matrix)
+      if (scratch.y < -1) continue
+      if (inside(scratch.x, scratch.z)) return { mesh: child, slot }
+    }
   }
   return null
+}
+
+function ballPosition(ref: BallRef): THREE.Vector3 {
+  ref.mesh.getMatrixAt(ref.slot, matrix)
+  return new THREE.Vector3().setFromMatrixPosition(matrix)
 }
 
 describe('FuelManager', () => {
@@ -503,27 +524,27 @@ describe('FuelManager', () => {
     const exitX = hub.x + hub.size[0] / 2 + 0.14
     const atExit = (x: number, z: number) =>
       Math.abs(x - exitX) < 0.4 && Math.abs(z - hub.z) < 0.6
-    let released: THREE.Mesh | null = null
+    let released: BallRef | null = null
     let frames = 0
     for (let i = 0; i < 260 && !released; i += 1) {
       world.step()
       fuel.update(DT, [robot])
       frames = i
       const candidate = ballAt(scene, atExit)
-      if (candidate && candidate.position.y < 0.5) released = candidate
+      if (candidate && ballPosition(candidate).y < 0.5) released = candidate
     }
 
     expect(released).not.toBeNull()
     // It falls out of the exit rather than being flung: it starts low and drops.
-    expect(released!.position.y).toBeLessThan(0.4)
-    const startX = released!.position.x
+    expect(ballPosition(released!).y).toBeLessThan(0.4)
+    const startX = ballPosition(released!).x
     for (let i = 0; i < 45; i += 1) {
       world.step()
       fuel.update(DT, [robot])
     }
     expect(frames).toBeGreaterThan(60)
     // ...and rolls away from the HUB into the neutral zone.
-    expect(released!.position.x).toBeGreaterThan(startX + 0.1)
+    expect(ballPosition(released!).x).toBeGreaterThan(startX + 0.1)
     // Nothing is lost: the piece is back in play (or already in the hopper).
     expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
 

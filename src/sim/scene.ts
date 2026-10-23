@@ -8,6 +8,11 @@ export interface SceneBundle {
   dispose: () => void
 }
 
+const ARENA_BACKGROUND = 0x05080b
+/** Field is ~16.54 x 8.07 m; fog starts beyond the stands so carpet stays clean. */
+const FOG_NEAR = 26
+const FOG_FAR = 62
+
 export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -17,14 +22,18 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.setSize(canvas.clientWidth || 1, canvas.clientHeight || 1, false)
   renderer.outputColorSpace = THREE.SRGBColorSpace
+  // ACES keeps the carpet from clipping while holding orange FUEL and the
+  // alliance red/blue bumpers at a saturated, readable hue.
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.08
+  renderer.toneMappingExposure = 1.18
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  // three r182+ deprecated PCFSoftShadowMap; PCFShadowMap is the soft
+  // filtered path on current builds.
+  renderer.shadowMap.type = THREE.PCFShadowMap
 
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x070b10)
-  scene.fog = new THREE.Fog(0x070b10, 23, 46)
+  scene.background = new THREE.Color(ARENA_BACKGROUND)
+  scene.fog = new THREE.Fog(ARENA_BACKGROUND, FOG_NEAR, FOG_FAR)
 
   const camera = new THREE.PerspectiveCamera(
     54,
@@ -34,34 +43,51 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   )
   camera.position.set(-9, 6, 7)
 
-  // Arena ambience: cool bounce from the stands, warm key from the truss.
-  scene.add(new THREE.HemisphereLight(0xb8dcff, 0x1c2420, 0.75))
-  scene.add(new THREE.AmbientLight(0x6f8296, 0.22))
+  // ---------------------------------------------------------------------------
+  // Competition lighting rig. Bright, neutral overhead light over a neutral-gray
+  // carpet, a cool bounce from the dark stands, and only game-status lights (the
+  // HUB DMX bars, owned by field.ts) carrying alliance color. Lights are kept to
+  // six so the forward renderer stays cheap with 240 instanced FUEL plus robots.
+  // ---------------------------------------------------------------------------
 
-  const sun = new THREE.DirectionalLight(0xfff1dd, 2.5)
-  sun.position.set(6.5, 16, 7.5)
-  sun.target.position.set(0, 0, 0)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
-  sun.shadow.camera.left = -12
-  sun.shadow.camera.right = 12
-  sun.shadow.camera.top = 10
-  sun.shadow.camera.bottom = -10
-  sun.shadow.camera.near = 1
-  sun.shadow.camera.far = 34
-  sun.shadow.bias = -0.0004
-  sun.shadow.normalBias = 0.022
-  sun.shadow.radius = 2.5
-  scene.add(sun)
-  scene.add(sun.target)
+  // Arena bounce: cool sky from the roof, warm-gray carpet kick from below.
+  scene.add(new THREE.HemisphereLight(0xdcecff, 0x4a4741, 1.05))
+  scene.add(new THREE.AmbientLight(0x8fa2b4, 0.18))
 
-  const fill = new THREE.DirectionalLight(0x9fc8ff, 0.65)
-  fill.position.set(-9, 8, -8)
+  // Key light: the truss bank over the field. Single shadow caster, frustum fit
+  // to the carpet plus a margin for robot height and their cast shadows.
+  const key = new THREE.DirectionalLight(0xfff4e2, 2.55)
+  key.position.set(5.5, 18, 8.5)
+  key.target.position.set(0, 0, 0)
+  key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048)
+  key.shadow.camera.left = -9.5
+  key.shadow.camera.right = 9.5
+  key.shadow.camera.top = 6.5
+  key.shadow.camera.bottom = -6.5
+  key.shadow.camera.near = 0.5
+  key.shadow.camera.far = 40
+  key.shadow.camera.updateProjectionMatrix()
+  key.shadow.bias = -0.0001
+  key.shadow.normalBias = 0.02
+  key.shadow.radius = 1.6
+  scene.add(key)
+  scene.add(key.target)
+
+  // Cool fill from the far stands keeps shadowed robot sides from going black
+  // without tinting the carpet.
+  const fill = new THREE.DirectionalLight(0x9cc8ff, 0.5)
+  fill.position.set(-9, 9, -9)
   scene.add(fill)
 
-  const rim = new THREE.DirectionalLight(0x8fe3ff, 0.4)
-  rim.position.set(0, 5, 12)
-  scene.add(rim)
+  // Shadow-free truss pools: soft warm-white wash down each half of the field,
+  // physically decaying so the carpet center stays evenly lit.
+  for (const z of [-2.4, 2.4]) {
+    const pool = new THREE.PointLight(0xf3f7ff, 42, 18, 2)
+    pool.position.set(0, 7.2, z)
+    pool.castShadow = false
+    scene.add(pool)
+  }
 
   const resize = (width: number, height: number) => {
     if (width === 0 || height === 0) return

@@ -26,16 +26,63 @@ interface Module {
 }
 
 const WHEEL_RADIUS = 0.075
+/** Bumper covers are 5.9 in (0.15 m) tall in REBUILT-era rules. */
+const BUMPER_HEIGHT = 0.15
+const BUMPER_THICKNESS = 0.062
+
+/**
+ * Fictional team numbers for the three archetypes. Real bumpers carry white
+ * Arabic numerals at least 3.75 in (0.095 m) tall in three locations about
+ * 90 degrees apart (R412); this sim borrows the rule, not any team's number.
+ */
+const ROBOT_NUMBERS: Record<string, string> = {
+  TURRET: '254',
+  DUMPER: '973',
+  CYCLER: '604',
+}
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle))
 }
 
 /**
- * Original low-poly REBUILT-style robot: swerve modules with visible steering,
- * bumper segments, a hopper cage, intake roller and a twin-flywheel shooter.
- * The model is independent from physics and control; optional licensed GLB
- * models can still be layered on top in a later version.
+ * White bumper digits on a transparent canvas. Returns null under Node (tests)
+ * where there is no 2D canvas to draw into, in which case the model simply has
+ * plain bumpers.
+ */
+function numberMaterial(
+  number: string,
+): { material: THREE.MeshBasicMaterial; texture: THREE.Texture } | null {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 96
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  context.fillStyle = '#ffffff'
+  context.font = '700 78px "Arial Narrow", Arial, Helvetica, sans-serif'
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillText(number, canvas.width / 2, canvas.height / 2 + 3)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  return { material, texture }
+}
+
+/**
+ * Original low-poly REBUILT robot: a modular frame with swerve modules, a
+ * segmented alliance bumper with numerals, an intake roller, a hopper cage and
+ * either a rotating turret or a wide drum launcher. The model is independent
+ * from physics and control; optional licensed GLB models can still be layered
+ * on top in a later version.
  */
 export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
   const group = new THREE.Group()
@@ -50,8 +97,10 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
   })
   const accent = new THREE.MeshStandardMaterial({
     color: accentColor,
-    roughness: 0.4,
-    metalness: 0.2,
+    roughness: 0.46,
+    metalness: 0.12,
+    emissive: accentColor,
+    emissiveIntensity: 0.06,
   })
   const dark = new THREE.MeshStandardMaterial({ color: 0x1c242b, roughness: 0.65, metalness: 0.35 })
   const plate = new THREE.MeshStandardMaterial({ color: 0x5b6773, roughness: 0.5, metalness: 0.5 })
@@ -66,14 +115,13 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
     depthWrite: false,
     side: THREE.DoubleSide,
   })
-  const ledMaterial = new THREE.MeshBasicMaterial({ color: accentColor })
-  const headlight = new THREE.MeshBasicMaterial({ color: 0xfff3cf })
-  const screen = new THREE.MeshBasicMaterial({ color: 0x2bd4ff })
-  const white = new THREE.MeshStandardMaterial({ color: 0xe9eef2, roughness: 0.7, metalness: 0.05 })
+  const ledMaterial = new THREE.MeshBasicMaterial({ color: accentColor, toneMapped: false })
+  const headlight = new THREE.MeshBasicMaterial({ color: 0xfff3cf, toneMapped: false })
+  const screen = new THREE.MeshBasicMaterial({ color: 0x2bd4ff, toneMapped: false })
 
   const width = spec.widthM
   const length = spec.lengthM
-  const bumperThickness = 0.062
+  const bumperThickness = BUMPER_THICKNESS
 
   const add = (
     parent: THREE.Object3D,
@@ -91,43 +139,94 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
     return mesh
   }
 
-  // Chassis stack: belly pan, frame rails, top deck and electronics.
-  add(body, new THREE.BoxGeometry(width * 0.84, 0.16, length * 0.84), dark, 0, -0.04, 0)
-  add(body, new THREE.BoxGeometry(width * 0.9, 0.055, length * 0.9), chassis, 0, 0.06, 0)
-  for (const x of [-1, 1] as const) {
-    add(body, new THREE.BoxGeometry(0.045, 0.1, length * 0.92), plate, x * (width * 0.42), 0.01, 0)
+  // ---------------------------------------------------------------------------
+  // Frame: belly pan, four rails, top deck and electronics.
+  // ---------------------------------------------------------------------------
+  add(body, new THREE.BoxGeometry(width * 0.86, 0.14, length * 0.86), dark, 0, -0.05, 0)
+  for (const sx of [-1, 1] as const) {
+    add(body, new THREE.BoxGeometry(0.04, 0.085, length * 0.9), plate, sx * (width * 0.42), 0.03, 0)
+    add(body, new THREE.BoxGeometry(0.045, 0.09, length * 0.92), plate, sx * (width * 0.43), 0.01, 0)
   }
-  add(body, new THREE.BoxGeometry(width * 0.62, 0.035, length * 0.46), plate, 0, 0.11, 0.03)
-  add(body, new THREE.BoxGeometry(0.2, 0.11, 0.14), dark, -0.14, 0.085, 0.16)
-  add(body, new THREE.BoxGeometry(0.16, 0.075, 0.1), screen, 0.12, 0.1, 0.17)
-  add(body, new THREE.BoxGeometry(0.09, 0.12, 0.09), dark, 0.26, 0.09, 0.06)
+  for (const sz of [-1, 1] as const) {
+    add(body, new THREE.BoxGeometry(width * 0.84, 0.08, 0.04), plate, 0, 0.03, sz * (length * 0.42))
+  }
+  // Top deck uses the archetype's chassis colour, so the three robots read
+  // apart even before their mechanism or alliance colour is visible.
+  add(body, new THREE.BoxGeometry(width * 0.64, 0.032, length * 0.44), chassis, 0, 0.105, 0.02)
+  add(body, new THREE.CylinderGeometry(0.048, 0.048, 0.12, 10), dark, -width * 0.16, 0.09, length * 0.16)
+  add(body, new THREE.BoxGeometry(0.19, 0.1, 0.15), dark, -0.14, 0.075, 0.14)
+  add(body, new THREE.BoxGeometry(0.15, 0.07, 0.09), screen, 0.1, 0.1, 0.15)
+  add(body, new THREE.BoxGeometry(0.075, 0.06, 0.075), dark, 0.24, 0.095, 0.05)
+  for (const sx of [-1, 1] as const) {
+    add(body, new THREE.BoxGeometry(0.022, 0.05, 0.05), plate, sx * (width * 0.3), 0.13, -length * 0.12)
+  }
 
-  // Bumpers, segmented so the corners read like real welded bumper sections.
+  // ---------------------------------------------------------------------------
+  // Alliance bumpers: four faces, segmented corners, dark lower edge.
+  // ---------------------------------------------------------------------------
+  const bumperY = -0.045
+  const bumperSegmentWidth = width * 0.47
+  const bumperSegmentLength = length * 0.47
+  const bumperZ = length / 2
+  const bumperX = width / 2
   for (const side of [-1, 1] as const) {
-    for (const segment of [-0.24, 0.24]) {
+    for (const segment of [-1, 1] as const) {
       add(
         body,
-        new THREE.BoxGeometry(width * 0.48, 0.105, bumperThickness),
+        new THREE.BoxGeometry(bumperSegmentWidth, BUMPER_HEIGHT, bumperThickness),
         accent,
-        segment,
-        -0.055,
-        side * (length / 2),
+        segment * (width * 0.235),
+        bumperY,
+        side * bumperZ,
       )
       add(
         body,
-        new THREE.BoxGeometry(bumperThickness, 0.105, length * 0.48),
+        new THREE.BoxGeometry(bumperThickness, BUMPER_HEIGHT, bumperSegmentLength),
         accent,
-        side * (width / 2),
-        -0.055,
-        segment,
+        side * bumperX,
+        bumperY,
+        segment * (length * 0.235),
+      )
+      // Dark lower lip of each bumper face, so the covers read as fabric panels.
+      add(
+        body,
+        new THREE.BoxGeometry(bumperSegmentWidth * 0.96, 0.018, bumperThickness * 0.9),
+        dark,
+        segment * (width * 0.235),
+        bumperY - BUMPER_HEIGHT / 2 + 0.008,
+        side * bumperZ,
+      )
+      add(
+        body,
+        new THREE.BoxGeometry(bumperThickness * 0.9, 0.018, bumperSegmentLength * 0.96),
+        dark,
+        side * bumperX,
+        bumperY - BUMPER_HEIGHT / 2 + 0.008,
+        segment * (length * 0.235),
       )
     }
   }
-  // Front and rear number plates.
-  add(body, new THREE.BoxGeometry(0.24, 0.12, 0.012), white, 0, -0.05, length / 2 + 0.035)
-  add(body, new THREE.BoxGeometry(0.2, 0.08, 0.014), dark, 0, -0.05, length / 2 + 0.043)
-  add(body, new THREE.BoxGeometry(0.2, 0.1, 0.012), white, 0, -0.02, -length / 2 - 0.035)
 
+  // White numerals on three faces, about 90 degrees apart (R412).
+  const number = ROBOT_NUMBERS[spec.role.toUpperCase()] ?? '254'
+  const numeral = numberMaterial(number)
+  if (numeral) {
+    const numeralGeometry = new THREE.PlaneGeometry(0.36, 0.135)
+    const decal = (x: number, z: number, rotationY: number) => {
+      const mesh = new THREE.Mesh(numeralGeometry, numeral.material)
+      mesh.position.set(x, bumperY, z)
+      mesh.rotation.y = rotationY
+      mesh.renderOrder = 2
+      body.add(mesh)
+    }
+    decal(0, bumperZ + bumperThickness / 2 + 0.003, 0)
+    decal(-bumperX - bumperThickness / 2 - 0.003, 0, -Math.PI / 2)
+    decal(bumperX + bumperThickness / 2 + 0.003, 0, Math.PI / 2)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Swerve modules: steering housing, wheel and tread blocks.
+  // ---------------------------------------------------------------------------
   const modules: Module[] = []
   for (const sx of [-1, 1] as const) {
     for (const sz of [-1, 1] as const) {
@@ -149,27 +248,53 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
       const spin = new THREE.Group()
       spin.position.y = -0.055
       steer.add(spin)
-      const wheel = add(spin, new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.058, 14), tyre, 0, 0, 0)
+      const wheel = add(
+        spin,
+        new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.058, 14),
+        tyre,
+        0,
+        0,
+        0,
+      )
       wheel.rotation.z = Math.PI / 2
       const hub = add(spin, new THREE.CylinderGeometry(0.034, 0.034, 0.062, 8), rim, 0, 0, 0)
       hub.rotation.z = Math.PI / 2
-      const tread = add(spin, new THREE.BoxGeometry(0.062, 0.009, 0.02), plate, 0, WHEEL_RADIUS - 0.002, 0)
-      tread.castShadow = false
+      for (const tread of [-0.034, 0.034]) {
+        const block = add(
+          spin,
+          new THREE.BoxGeometry(0.062, 0.009, 0.022),
+          plate,
+          tread,
+          WHEEL_RADIUS - 0.002,
+          0,
+        )
+        block.castShadow = false
+      }
 
       modules.push({ steer, spin, x, z, angle: 0 })
     }
   }
 
-  // Intake at the front: side plates, roller and belts.
+  // ---------------------------------------------------------------------------
+  // Front intake: polycarbonate side plates, roller and belts.
+  // ---------------------------------------------------------------------------
   for (const sx of [-1, 1] as const) {
-    add(body, new THREE.BoxGeometry(0.028, 0.16, 0.24), plate, sx * (width * 0.43), -0.07, length / 2 - 0.06)
+    const plateMesh = add(
+      body,
+      new THREE.BoxGeometry(0.022, 0.19, 0.26),
+      polycarbonate,
+      sx * (width * 0.44),
+      -0.06,
+      length / 2 - 0.05,
+    )
+    plateMesh.castShadow = false
   }
   const intakeRoller = new THREE.Group()
-  intakeRoller.position.set(0, -0.13, length / 2 + 0.03)
+  intakeRoller.position.set(0, -0.12, length / 2 + 0.035)
   body.add(intakeRoller)
   const roller = add(
     intakeRoller,
-    new THREE.CylinderGeometry(0.038, 0.038, width * 0.78, 10),
+    new THREE.CylinderGeometry(0.038, 0.038, width * 0.8, 10),
     accent,
     0,
     0,
@@ -178,7 +303,7 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
   roller.rotation.z = Math.PI / 2
   const rollerMarker = add(
     intakeRoller,
-    new THREE.BoxGeometry(width * 0.7, 0.012, 0.012),
+    new THREE.BoxGeometry(width * 0.72, 0.012, 0.012),
     dark,
     0,
     0.038,
@@ -186,23 +311,40 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
   )
   rollerMarker.castShadow = false
   for (const sx of [-1, 1] as const) {
-    const belt = add(body, new THREE.BoxGeometry(0.02, 0.02, 0.2), dark, sx * 0.16, -0.11, length / 2 - 0.03)
+    const belt = add(body, new THREE.BoxGeometry(0.02, 0.02, 0.2), dark, sx * 0.16, -0.1, length / 2 - 0.03)
     belt.rotation.x = 0.25
   }
 
-  // Rear hopper cage: open top so stored FUEL is visible. Big hoppers (dumper,
-  // turret) get taller sides and a retention net, like the real 30-50 FUEL bots.
+  // ---------------------------------------------------------------------------
+  // Rear hopper cage: open top so stored FUEL stays visible.
+  // ---------------------------------------------------------------------------
   const hopperX = width * 0.34
   const hopperZ = -length * 0.14
   const hopperFloor = 0.16
   const hopperHeight = spec.fuelCapacity >= 30 ? 0.36 : 0.24
   add(body, new THREE.BoxGeometry(hopperX * 2, 0.02, length * 0.38), plate, 0, hopperFloor, hopperZ)
   for (const sx of [-1, 1] as const) {
-    add(body, new THREE.BoxGeometry(0.026, hopperHeight, length * 0.38), polycarbonate, sx * hopperX, hopperFloor + hopperHeight / 2, hopperZ)
-    add(body, new THREE.BoxGeometry(0.02, 0.03, length * 0.38), accent, sx * hopperX, hopperFloor + hopperHeight, hopperZ)
+    const side = add(
+      body,
+      new THREE.BoxGeometry(0.026, hopperHeight, length * 0.38),
+      polycarbonate,
+      sx * hopperX,
+      hopperFloor + hopperHeight / 2,
+      hopperZ,
+    )
+    side.castShadow = false
+    add(
+      body,
+      new THREE.BoxGeometry(0.02, 0.03, length * 0.38),
+      accent,
+      sx * hopperX,
+      hopperFloor + hopperHeight,
+      hopperZ,
+    )
   }
   add(body, new THREE.BoxGeometry(hopperX * 2, hopperHeight, 0.026), polycarbonate, 0, hopperFloor + hopperHeight / 2, hopperZ - length * 0.19)
   add(body, new THREE.BoxGeometry(hopperX * 2, hopperHeight - 0.02, 0.026), accent, 0, hopperFloor + hopperHeight / 2, hopperZ + length * 0.19)
+  add(body, new THREE.BoxGeometry(hopperX * 2, 0.03, length * 0.38), dark, 0, hopperFloor - 0.015, hopperZ)
   if (spec.fuelCapacity >= 30) {
     const net = add(
       body,
@@ -215,21 +357,22 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
     net.castShadow = false
   }
 
-  // Shooter: twin flywheels and a hood on a turret bearing, or on the rear deck.
+  // ---------------------------------------------------------------------------
+  // Launcher: rotating turret with twin flywheels, or a wide rear drum.
+  // ---------------------------------------------------------------------------
   const turret = spec.turret
   const shooterPivot = new THREE.Group()
   if (turret) {
-    // Sits above the hopper rim so the bearing clears the cage.
     shooterPivot.position.set(0, 0.56, -length * 0.06)
     body.add(shooterPivot)
-    // Bearing stack: the launcher rotates above the chassis.
     add(shooterPivot, new THREE.CylinderGeometry(0.15, 0.17, 0.03, 16), plate, 0, -0.06, 0)
     add(shooterPivot, new THREE.CylinderGeometry(0.115, 0.115, 0.07, 16), rim, 0, -0.02, 0)
     for (const sx of [-1, 1] as const) {
       add(shooterPivot, new THREE.BoxGeometry(0.02, 0.17, 0.22), accent, sx * 0.14, 0.07, -0.02)
     }
+    add(shooterPivot, new THREE.BoxGeometry(0.3, 0.014, 0.02), plate, 0, 0.16, 0.06)
   } else {
-    shooterPivot.position.set(0, 0.22, -length * 0.3)
+    shooterPivot.position.set(0, 0.24, -length * 0.3)
     body.add(shooterPivot)
   }
 
@@ -238,30 +381,32 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
     const spin = new THREE.Group()
     spin.position.set(sx * 0.075, turret ? 0.05 : 0, turret ? 0.01 : 0)
     shooterPivot.add(spin)
-    const flywheel = add(
-      spin,
-      new THREE.CylinderGeometry(0.055, 0.055, 0.035, 12),
-      rim,
-      0,
-      0,
-      0,
-    )
+    const flywheel = add(spin, new THREE.CylinderGeometry(0.055, 0.055, 0.035, 12), rim, 0, 0, 0)
     flywheel.rotation.z = Math.PI / 2
     const spoke = add(spin, new THREE.BoxGeometry(0.09, 0.008, 0.012), dark, 0, 0.04, 0)
     spoke.castShadow = false
     flywheelSpins.push(spin)
   }
   if (!turret && spec.fuelCapacity >= 30) {
-    // Wide drum shooter spanning most of the robot width.
     const drum = add(
       shooterPivot,
-      new THREE.CylinderGeometry(0.075, 0.075, width * 0.62, 14),
+      new THREE.CylinderGeometry(0.08, 0.08, width * 0.62, 16),
       rim,
       0,
       0.05,
       0.02,
     )
     drum.rotation.z = Math.PI / 2
+    for (const sx of [-1, 1] as const) {
+      add(
+        shooterPivot,
+        new THREE.BoxGeometry(0.024, 0.19, 0.24),
+        accent,
+        sx * (width * 0.33),
+        0.06,
+        0.02,
+      )
+    }
     add(shooterPivot, new THREE.BoxGeometry(width * 0.66, 0.02, 0.2), accent, 0, 0.14, 0.03)
   }
   const hoodPivot = new THREE.Group()
@@ -273,15 +418,32 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
   let turretAngle = 0
   if (!turret) add(body, new THREE.BoxGeometry(0.34, 0.06, 0.04), dark, 0, 0.25, -length * 0.3)
 
-  // LED rails and headlight.
+  // ---------------------------------------------------------------------------
+  // Alliance identification: LED rails, rear accent panel, mast light.
+  // ---------------------------------------------------------------------------
   for (const sx of [-1, 1] as const) {
-    const rail = add(body, new THREE.BoxGeometry(0.014, 0.02, length * 0.52), ledMaterial, sx * (width / 2 + 0.004), 0.03, 0.02)
+    const rail = add(
+      body,
+      new THREE.BoxGeometry(0.014, 0.02, length * 0.52),
+      ledMaterial,
+      sx * (width / 2 + 0.037),
+      0.02,
+      0.02,
+    )
     rail.castShadow = false
   }
   add(body, new THREE.BoxGeometry(width * 0.42, 0.028, 0.014), headlight, 0, 0.045, length / 2 + 0.04)
-  add(body, new THREE.CylinderGeometry(0.007, 0.007, 0.22, 5), dark, -width * 0.4, 0.22, -length * 0.38)
-  add(body, new THREE.SphereGeometry(0.013, 6, 5), ledMaterial, -width * 0.4, 0.34, -length * 0.38)
-  add(body, new THREE.BoxGeometry(0.16, 0.045, 0.014), accent, 0, 0.03, -length / 2 - 0.04)
+  add(body, new THREE.BoxGeometry(width * 0.5, 0.05, 0.014), accent, 0, 0.02, -length / 2 - 0.04)
+  add(body, new THREE.CylinderGeometry(0.007, 0.007, 0.26, 5), dark, -width * 0.4, 0.24, -length * 0.38)
+  const mastLight = add(
+    body,
+    new THREE.SphereGeometry(0.016, 8, 6),
+    ledMaterial,
+    -width * 0.4,
+    0.38,
+    -length * 0.38,
+  )
+  mastLight.castShadow = false
 
   let estop = false
   let blink = 0
@@ -357,6 +519,10 @@ export function createRobotMesh(spec: RobotSpec, team: TeamId): RobotMesh {
         for (const mat of mats) mat.dispose()
       }
     })
+    if (numeral) {
+      numeral.texture.dispose()
+      numeral.material.dispose()
+    }
   }
 
   return { group, updateMotion, updateMechanism, setEstop, dispose }

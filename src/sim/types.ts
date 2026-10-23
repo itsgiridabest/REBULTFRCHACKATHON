@@ -81,8 +81,11 @@ export interface ShotStatus {
   maxRangeM: number
 }
 
-/** Camera presets: chase, driver station and onboard (robot's-eye). */
-export type CameraMode = 'chase' | 'driver' | 'onboard'
+/**
+ * Camera presets: third-person driving chase, top-down strategic overview,
+ * onboard (robot's-eye) and the fixed driver-station seat.
+ */
+export type CameraMode = 'chase' | 'strategic' | 'onboard' | 'driver'
 
 export type GameMode = 'practice' | 'challenge' | 'match'
 

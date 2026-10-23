@@ -33,8 +33,9 @@ const ZONE_LABEL: Record<ShotStatus['zone'], string> = {
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
   chase: 'CHASE',
-  driver: 'DRIVER STN',
+  strategic: 'STRATEGIC',
   onboard: 'ONBOARD',
+  driver: 'DRIVER STN',
 }
 
 const LIGHT_LABEL: Record<HubLightState, string> = {

@@ -82,11 +82,12 @@ export class Simulation {
   private recorded = false
   private difficulty: AiDifficulty = 'normal'
   private cameraMode: CameraMode = 'chase'
-  private static readonly CAMERA_MODES: CameraMode[] = ['chase', 'driver', 'onboard']
+  private static readonly CAMERA_MODES: CameraMode[] = ['chase', 'strategic', 'onboard', 'driver']
   private static readonly CAMERA_LABELS: Record<CameraMode, string> = {
-    chase: 'Chase camera',
-    driver: 'Driver station camera',
+    chase: 'Third-person driving camera',
+    strategic: 'Strategic top-down camera',
     onboard: 'Onboard camera',
+    driver: 'Driver station camera',
   }
 
   private status: Snapshot['status'] = 'ready'
@@ -507,6 +508,8 @@ export class Simulation {
     const speed = Math.hypot(velocity.x, velocity.z)
     let smoothing: number = CAMERA.smoothing
     let desiredFov: number = CAMERA.fovDeg + Math.min(CAMERA.speedFovDeg, speed * 0.9)
+    let topDown = false
+    let strategicUpX = 0
 
     if (this.cameraMode === 'driver') {
       // Fixed seat behind the red alliance wall: the view a drive coach gets.
@@ -514,6 +517,28 @@ export class Simulation {
       this.desiredLookAt.set(pose.x, 0.55, pose.z)
       smoothing = 3.2
       desiredFov = 52
+    } else if (this.cameraMode === 'strategic') {
+      // Strategic overview: straight down over the field centre, framing the
+      // whole carpet at the current aspect ratio. The height is derived from the
+      // vertical FOV, so a narrow window pulls back instead of cropping an end.
+      const fov = CAMERA.strategicFovDeg
+      const aspect = Math.max(0.35, camera.aspect)
+      const tanV = Math.tan((fov * Math.PI) / 360)
+      const tanH = tanV * aspect
+      // Run the long axis across the screen in landscape, and down the screen in
+      // portrait, so a narrow window never has to pull back into the fog.
+      const portrait = aspect < 1
+      const verticalExtent = (portrait ? FIELD.lengthM : FIELD.widthM) / 2
+      const horizontalExtent = (portrait ? FIELD.widthM : FIELD.lengthM) / 2
+      const margin = CAMERA.strategicMarginM
+      const height =
+        Math.max((verticalExtent + margin) / tanV, (horizontalExtent + margin) / tanH) * 1.02
+      this.desiredCamera.set(0, height, 0.0001)
+      this.desiredLookAt.set(0, 0, 0)
+      smoothing = 16
+      desiredFov = fov
+      topDown = true
+      strategicUpX = portrait ? 1 : 0
     } else if (this.cameraMode === 'onboard') {
       const forwardX = Math.sin(pose.yaw)
       const forwardZ = Math.cos(pose.yaw)
@@ -528,6 +553,7 @@ export class Simulation {
       smoothing = 9
       desiredFov = 68 + Math.min(6, speed)
     } else {
+      // Third-person driving camera: trails the robot, leading it slightly.
       const pullback = Math.min(1.25, speed * CAMERA.speedPullbackM)
       const distance = CAMERA.distanceM + pullback
       this.desiredCamera.set(
@@ -560,6 +586,10 @@ export class Simulation {
         camera.updateProjectionMatrix()
       }
     }
+    // A straight-down view has no useful screen-up axis, so lay the field's long
+    // axis across the screen instead of pointing the up vector at the view.
+    if (topDown) camera.up.set(strategicUpX, 0, strategicUpX ? 0 : -1)
+    else camera.up.set(0, 1, 0)
     camera.lookAt(this.lookAt)
   }
 
