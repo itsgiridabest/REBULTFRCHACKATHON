@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { REBUILT } from '../game/rebuilt'
+import {
+  BUMP_LIP_M,
+  BUMP_SIZE_M,
+  BUMP_Z_M,
+  HUB_OPENING_RADIUS_M,
+  HUB_SIZE_M,
+  REBUILT,
+  TRENCH_CLEAR_HEIGHT_M,
+  TRENCH_CLEAR_WIDTH_M,
+  TRENCH_SIZE_M,
+  TRENCH_Z_M,
+} from '../game/rebuilt'
 import { buildField } from './field'
 import { FuelManager } from './fuel'
 import { Robot } from './robot'
@@ -10,6 +21,62 @@ import { createRobotMesh } from './robotMesh'
 import { FIELD_BOUNDS } from './types'
 
 const DT = 1 / 60
+
+/**
+ * Geometry locked to the official 2026 field dimension drawings (FE-2026 rev B)
+ * and game manual §5, so a later visual tweak cannot silently drift off the
+ * published arena again.
+ */
+describe('field geometry matches the official drawings', () => {
+  it('uses the 604.20 in x 317.688 in playing surface', () => {
+    expect(REBUILT.field.lengthM).toBeCloseTo(15.3467, 3)
+    expect(REBUILT.field.widthM).toBeCloseTo(8.0693, 3)
+    expect(FIELD_BOUNDS.maxX).toBeCloseTo(7.6733, 3)
+    expect(FIELD_BOUNDS.maxZ).toBeCloseTo(4.0346, 3)
+  })
+
+  it('puts each HUB centre 158.60 in from its ALLIANCE WALL', () => {
+    const red = REBUILT.elements.find((element) => element.kind === 'hub' && element.team === 'red')!
+    expect(red.size).toEqual(HUB_SIZE_M)
+    expect(HUB_SIZE_M[0]).toBeCloseTo(1.1938, 3) // 47.00 in
+    expect(HUB_SIZE_M[1]).toBeCloseTo(1.8288, 3) // 72.000 in
+    expect(HUB_OPENING_RADIUS_M).toBeCloseTo(0.5325, 3) // 41.932 in across corners
+    expect(REBUILT.field.lengthM / 2 - Math.abs(red.x)).toBeCloseTo(4.0284, 3) // 158.60 in
+    expect(REBUILT.hub.openingHeightM).toBeCloseTo(HUB_SIZE_M[1], 6)
+    expect(REBUILT.hub.openingRadiusM).toBeCloseTo(HUB_OPENING_RADIUS_M, 6)
+  })
+
+  it('builds the BUMP as a 15 degree ridge with a 0.61 in lip', () => {
+    expect(BUMP_SIZE_M[0]).toBeCloseTo(1.1278, 3) // 44.40 in deep
+    expect(BUMP_SIZE_M[1]).toBeCloseTo(0.1666, 3) // 6.56 in crest
+    expect(BUMP_SIZE_M[2]).toBeCloseTo(1.8542, 3) // 73.00 in wide
+    expect(BUMP_LIP_M).toBeCloseTo(0.0155, 3) // 0.61 in
+    const rampDeg = (Math.atan((BUMP_SIZE_M[1] - BUMP_LIP_M) / (BUMP_SIZE_M[0] / 2)) * 180) / Math.PI
+    expect(rampDeg).toBeCloseTo(15, 0)
+    // Two BUMPS per HUB, flush against the HUB's side face.
+    const hub = REBUILT.elements.find((element) => element.kind === 'hub' && element.team === 'red')!
+    const bumps = REBUILT.elements.filter(
+      (element) => element.kind === 'bump' && element.team === 'red',
+    )
+    expect(bumps).toHaveLength(2)
+    for (const bump of bumps) {
+      expect(bump.x).toBeCloseTo(hub.x, 6)
+      expect(Math.abs(bump.z) - bump.size[2] / 2).toBeCloseTo(HUB_SIZE_M[2] / 2, 3)
+    }
+  })
+
+  it('builds the TRENCH as a 50.34 x 22.25 in underpass under a 40.25 in arm', () => {
+    expect(TRENCH_SIZE_M[0]).toBeCloseTo(1.1938, 3) // 47.00 in deep
+    expect(TRENCH_SIZE_M[1]).toBeCloseTo(1.0224, 3) // 40.25 in tall
+    expect(TRENCH_SIZE_M[2]).toBeCloseTo(1.6675, 3) // 65.65 in across
+    expect(TRENCH_CLEAR_WIDTH_M).toBeCloseTo(1.2786, 3) // 50.34 in
+    expect(TRENCH_CLEAR_HEIGHT_M).toBeCloseTo(0.5652, 3) // 22.25 in
+    // The arm reaches from the BUMP out to the long guardrail.
+    expect(TRENCH_Z_M + TRENCH_SIZE_M[2] / 2).toBeGreaterThanOrEqual(REBUILT.field.widthM / 2 - 0.01)
+    const bumpOuter = BUMP_Z_M + BUMP_SIZE_M[2] / 2
+    expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2).toBeCloseTo(bumpOuter, 3)
+  })
+})
 
 /**
  * The field, FUEL and robot visuals are built without a browser (no WebGL), so

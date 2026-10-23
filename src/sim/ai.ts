@@ -164,7 +164,7 @@ export class AiController {
     const hub = game.elements.find(
       (element) => element.kind === 'hub' && element.team === robot.team,
     )
-    this.hubX = hub?.x ?? (robot.team === 'red' ? -4.24 : 4.24)
+    this.hubX = hub?.x ?? (robot.team === 'red' ? -3.6449 : 3.6449)
     this.hubZ = hub?.z ?? 0
     // A firing window belongs to the robot, not the game: the 50-FUEL dumper
     // has a longer muzzle and a slower wheel than the turret, so its near edge

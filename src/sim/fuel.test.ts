@@ -9,6 +9,11 @@ import { getRobotSpec } from '../robots/specs'
 
 const DT = 1 / 60
 
+/** The red HUB the shooting fixtures line up on. */
+const RED_HUB = REBUILT.elements.find(
+  (element) => element.kind === 'hub' && element.team === 'red',
+)!
+
 beforeAll(async () => {
   await RAPIER.init()
 })
@@ -113,7 +118,7 @@ describe('FuelManager', () => {
     })
 
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
@@ -143,7 +148,7 @@ describe('FuelManager', () => {
     })
 
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
@@ -191,7 +196,7 @@ describe('FuelManager', () => {
       onScore: () => 1,
       onInactive: () => undefined,
     })
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
 
@@ -237,7 +242,7 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     // Chassis points down the field; the HUB is 90° to the right.
     robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
     robot.shooterRpm = 1
@@ -271,7 +276,7 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
     robot.shooterRpm = 1
     // Slide across the field at 3 m/s while the turret fires.
@@ -470,10 +475,10 @@ describe('FuelManager', () => {
       },
     })
     expect(fuel.preload(robot, 50)).toBe(50)
-    // Stand a little off the exit lane so scored pieces rolling back out of the
-    // HUB are not re-collected mid-test.
-    robot.body.setTranslation({ x: hub.x + 3.2, y: 0.16, z: hub.z + 1.4 }, true)
-    const aim = Math.atan2(hub.x - (hub.x + 3.2), hub.z - (hub.z + 1.4))
+    // Stand clear of both the HUB exit lane and the neutral corral, so scored
+    // pieces rolling back out and loose FUEL are not re-collected mid-test.
+    robot.body.setTranslation({ x: hub.x + 2.6, y: 0.16, z: hub.z + 3.6 }, true)
+    const aim = Math.atan2(hub.x - (hub.x + 2.6), hub.z - (hub.z + 3.6))
     robot.body.setRotation(
       { x: 0, y: Math.sin(aim / 2), z: 0, w: Math.cos(aim / 2) },
       true,
@@ -565,7 +570,7 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: -8.0, y: 0.16, z: 0 }, true)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)

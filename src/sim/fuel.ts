@@ -443,9 +443,11 @@ export class FuelManager {
     const dz = sampleZ - hub.z
     if (dx * dx + dz * dz > radius * radius) return
 
+    // Report the point where the piece crossed the rim plane, not the frame it
+    // happened to be on a 60 Hz step later.
     const points = this.callbacks.onScore(owner, {
       x: sampleX,
-      y: position.y,
+      y: crossedPlane ? opening : position.y,
       z: sampleZ,
     })
     if (points <= 0) this.callbacks.onInactive(owner)

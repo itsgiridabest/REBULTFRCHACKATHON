@@ -1,8 +1,48 @@
 import type { FieldElement, GameDefinition } from './types'
 
-const HALF_LENGTH = 16.54 / 2
-const HUB_DISTANCE_FROM_WALL = 4.03
-const HUB_X = HALF_LENGTH - HUB_DISTANCE_FROM_WALL // 4.24 m
+/**
+ * Official 2026 REBUILT dimensions, converted from the field dimension drawings
+ * (FE-2026 rev B) and the game manual §5. Every inch value is quoted next to
+ * the metre it becomes, so the geometry can be checked against the drawings.
+ *
+ * Playing surface (inside the perimeter walls):
+ *   604.20 in x 317.688 in  ->  15.3467 m x 8.0693 m
+ * The welded perimeter is 651.22 in x 325.61 in overall; the ALLIANCE WALLS sit
+ * 23.51 in in from each end (the driver-station decking) and the long guardrails
+ * are 3.96 in thick, which is what leaves the 604.20 x 317.688 playing surface.
+ */
+const IN = 0.0254
+const HALF_LENGTH = (604.2 * IN) / 2 // 7.6733 m
+
+/** Each HUB centre is 158.60 in from its ALLIANCE WALL (manual §5.4). */
+const HUB_DISTANCE_FROM_WALL = 158.6 * IN // 4.0284 m
+const HUB_X = HALF_LENGTH - HUB_DISTANCE_FROM_WALL // 3.6449 m = 143.50 in
+
+/** HUB: 47.00 in square, 72.000 in tall, 41.932 in hexagonal top opening. */
+export const HUB_SIZE_M: [number, number, number] = [47 * IN, 72 * IN, 47 * IN]
+/** Hexagon circumradius: the drawing's 3x 41.932 outside dimensions. */
+export const HUB_OPENING_RADIUS_M = (41.932 * IN) / 2
+
+/** BUMP: 44.40 in deep (crossing direction), 73.00 in wide, 6.56 in crest. */
+export const BUMP_SIZE_M: [number, number, number] = [44.4 * IN, 6.56 * IN, 73 * IN]
+/** 0.61 in vertical lip at the base of each 15 degree ramp. */
+export const BUMP_LIP_M = 0.61 * IN
+
+/**
+ * TRENCH: 65.65 in across the field, 47.00 in deep, 40.25 in tall, with a
+ * 50.34 in x 22.25 in underpass a robot drives through.
+ */
+export const TRENCH_SIZE_M: [number, number, number] = [47 * IN, 40.25 * IN, 65.65 * IN]
+export const TRENCH_CLEAR_WIDTH_M = 50.34 * IN
+export const TRENCH_CLEAR_HEIGHT_M = 22.25 * IN
+
+/**
+ * The obstacles tile the half width: HUB half (23.50 in) + BUMP (73.00 in) puts
+ * the BUMP outer edge 96.50 in off the centre line, and the TRENCH arm reaches
+ * in from the guardrail, so its outer end lands on the rail.
+ */
+export const BUMP_Z_M = HUB_SIZE_M[2] / 2 + BUMP_SIZE_M[2] / 2 // 1.5240 m
+export const TRENCH_Z_M = BUMP_Z_M + BUMP_SIZE_M[2] / 2 + TRENCH_SIZE_M[2] / 2 // 3.2849 m
 
 function mirrored(
   id: string,
@@ -19,29 +59,29 @@ function mirrored(
 
 /**
  * REBUILT field element positions.
- * Source: 2026 FRC Game Manual, section 5 ARENA (frcmanual.com/2026/arena).
- * Positions are simplified nominal centers derived from the published dimensions.
+ * Sources: 2026 FRC Game Manual §5 ARENA (frcmanual.com/2026/arena) and the
+ * official 2026 field dimension drawings (FE-2026, GE-26x00).
  */
 function createElements(): FieldElement[] {
   const elements: FieldElement[] = []
 
-  // One HUB per alliance, 4.03 m from each alliance wall, centered across the field.
-  elements.push(...mirrored('hub', 'hub', HUB_X, 0, [1.19, 1.83, 1.19]))
+  // One HUB per alliance, 158.60 in (4.028 m) from its ALLIANCE WALL.
+  elements.push(...mirrored('hub', 'hub', HUB_X, 0, HUB_SIZE_M))
 
-  // Four BUMPS, two flanking each HUB (1.854 m wide, 1.128 m deep, 0.165 m tall).
-  elements.push(...mirrored('bump-n', 'bump', HUB_X, 1.63, [1.128, 0.165, 1.854]))
-  elements.push(...mirrored('bump-s', 'bump', HUB_X, -1.63, [1.128, 0.165, 1.854]))
+  // Four BUMPS, two flanking each HUB: 73.00 in wide, 44.40 in deep, 6.56 in
+  // crest with a 15 degree ramp either side.
+  elements.push(...mirrored('bump-n', 'bump', HUB_X, BUMP_Z_M, BUMP_SIZE_M))
+  elements.push(...mirrored('bump-s', 'bump', HUB_X, -BUMP_Z_M, BUMP_SIZE_M))
 
   // One TOWER per alliance, integrated into the alliance wall.
   elements.push(...mirrored('tower', 'tower', HALF_LENGTH - 0.65, 2.55, [1.143, 1.988, 1.251]))
 
-  // One DEPOT per alliance along the alliance wall.
-  elements.push(...mirrored('depot', 'depot', HALF_LENGTH - 0.55, -2.6, [0.686, 0.05, 1.07]))
+  // One DEPOT per alliance along the alliance wall: 42 in x 27 in outside.
+  elements.push(...mirrored('depot', 'depot', HALF_LENGTH - 0.55, -2.6, [27 * IN, 0.05, 42 * IN]))
 
-  // TRENCHES connect each guardrail to a BUMP: 65.65 in (1.668 m) across the
-  // field, 47 in (1.194 m) along it, 40.25 in (1.022 m) tall.
-  elements.push(...mirrored('trench-n', 'trench', HUB_X, 3.29, [1.194, 1.022, 1.668]))
-  elements.push(...mirrored('trench-s', 'trench', HUB_X, -3.29, [1.194, 1.022, 1.668]))
+  // TRENCHES: one outboard of each BUMP, its arm reaching in from the guardrail.
+  elements.push(...mirrored('trench-n', 'trench', HUB_X, TRENCH_Z_M, TRENCH_SIZE_M))
+  elements.push(...mirrored('trench-s', 'trench', HUB_X, -TRENCH_Z_M, TRENCH_SIZE_M))
 
   // OUTPOSTS occupy the corners of the alliance walls.
   elements.push(...mirrored('outpost', 'outpost', HALF_LENGTH - 0.42, -3.62, [0.84, 1.0, 0.84]))
@@ -59,8 +99,8 @@ export const REBUILT: GameDefinition = {
   accuracyNote:
     'This is a simplified, browser-scale approximation of REBUILT — not competition-accurate. Scoring values, FUEL quantity, hub shifts and climb detection are simplified; see README for the exact deviations.',
   field: {
-    lengthM: 16.54,
-    widthM: 8.07,
+    lengthM: 604.2 * IN,
+    widthM: 317.688 * IN,
     wallHeightM: 0.6,
   },
   elements: createElements(),
@@ -83,12 +123,12 @@ export const REBUILT: GameDefinition = {
       // Neutral zone: the corral is a 5.23 m wide, 1.83 m deep band on the
       // center line, split at the CENTER LINE (the sim uses one jittered field).
       { x: 0, z: 0, widthM: 1.83, depthM: 5.23, count: 192 },
-      // 24 FUEL per DEPOT: 12 per alliance, piled behind the 1 in steel barrier.
-      { x: -7.35, z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
-      { x: 7.35, z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
+      // 24 FUEL per DEPOT: 12 per alliance, piled behind the steel barrier.
+      { x: -(HALF_LENGTH - 0.55), z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
+      { x: HALF_LENGTH - 0.55, z: -2.6, widthM: 0.5, depthM: 0.8, count: 12, layers: 2 },
       // 24 FUEL per OUTPOST chute: staged in the 15 degree chute at 0.714 m.
       {
-        x: -7.2,
+        x: -(HALF_LENGTH - 0.42),
         z: -3.62,
         widthM: 0.36,
         depthM: 0.6,
@@ -97,7 +137,7 @@ export const REBUILT: GameDefinition = {
         layers: 3,
       },
       {
-        x: 7.2,
+        x: HALF_LENGTH - 0.42,
         z: -3.62,
         widthM: 0.36,
         depthM: 0.6,
@@ -110,10 +150,10 @@ export const REBUILT: GameDefinition = {
   hub: {
     points: 1,
     inactivePoints: 0,
-    // 41.7 in (1.06 m) hexagonal opening with its front edge 72 in (1.83 m)
-    // above the carpet.
-    openingHeightM: 1.83,
-    openingRadiusM: 0.53,
+    // The hexagon's rim (its highest, front edge) is 72 in above the carpet and
+    // measures 41.932 in across the corners.
+    openingHeightM: 72 * IN,
+    openingRadiusM: HUB_OPENING_RADIUS_M,
     activeInAuto: true,
     activeInTransition: true,
     activeInEndgame: true,

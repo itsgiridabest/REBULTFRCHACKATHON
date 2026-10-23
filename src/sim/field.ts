@@ -1,6 +1,11 @@
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { FieldElement, GameDefinition } from '../game/types'
+import {
+  BUMP_LIP_M,
+  TRENCH_CLEAR_HEIGHT_M,
+  TRENCH_CLEAR_WIDTH_M,
+} from '../game/rebuilt'
 import type { TeamId } from './types'
 import type { HubLightState } from './presentation'
 
@@ -93,21 +98,31 @@ function addPlane(
   return mesh
 }
 
-function wedgeGeometry(depth: number, height: number, width: number): THREE.BufferGeometry {
+/**
+ * BUMP cross-section, GE-26100: a 0.61 in vertical lip at each edge, then a 15°
+ * HDPE ramp rising to the 6.56 in crest on the centre line. 44.40 in deep and
+ * 73.00 in wide, extruded along the field's cross axis.
+ */
+function bumpGeometry(
+  depth: number,
+  height: number,
+  width: number,
+  lip: number,
+): THREE.BufferGeometry {
   const hd = depth / 2
-  const hw = width / 2
-  const positions = [
-    -hd, 0, -hw, 0, height, -hw, 0, height, hw,
-    -hd, 0, -hw, 0, height, hw, -hd, 0, hw,
-    hd, 0, hw, 0, height, hw, 0, height, -hw,
-    hd, 0, hw, 0, height, -hw, hd, 0, -hw,
-    -hd, 0, -hw, hd, 0, -hw, 0, height, -hw,
-    -hd, 0, hw, 0, height, hw, hd, 0, hw,
-    -hd, 0, -hw, -hd, 0, hw, hd, 0, hw,
-    -hd, 0, -hw, hd, 0, hw, hd, 0, -hw,
-  ]
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  const shape = new THREE.Shape()
+  shape.moveTo(-hd, 0)
+  shape.lineTo(-hd, lip)
+  shape.lineTo(0, height)
+  shape.lineTo(hd, lip)
+  shape.lineTo(hd, 0)
+  shape.closePath()
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: width,
+    bevelEnabled: false,
+    curveSegments: 1,
+  })
+  geometry.translate(0, 0, -width / 2)
   geometry.computeVertexNormals()
   return geometry
 }
@@ -482,33 +497,11 @@ export function buildField(
       addBox(group, trim, 0.035, 0.055, d, el.x + w / 2 + 0.018, y, el.z)
     }
 
-    // Chamfered top faces, where the real HUB carries its DMX light bars.
-    const bevel = material(0x333d47, 0.5, 0.45)
+    // Vinyl wall panels proud of the frame, as on the real HUB skin.
+    const panelMaterial = material(0x4d5a66, 0.62, 0.16)
     for (const face of [-1, 1] as const) {
-      const across = addBox(
-        group,
-        bevel,
-        w + 0.016,
-        0.1,
-        0.014,
-        el.x,
-        h - 0.072,
-        el.z + face * (d / 2 - 0.03),
-      )
-      across.rotation.x = face * 0.72
-      across.castShadow = false
-      const along = addBox(
-        group,
-        bevel,
-        0.014,
-        0.1,
-        d + 0.016,
-        el.x + face * (w / 2 - 0.03),
-        h - 0.072,
-        el.z,
-      )
-      along.rotation.z = -face * 0.72
-      along.castShadow = false
+      addBox(group, panelMaterial, w - 0.19, 0.9, 0.012, el.x, 0.68, el.z + face * (d / 2 + 0.007))
+      addBox(group, panelMaterial, 0.012, 0.9, d - 0.19, el.x + face * (w / 2 + 0.007), 0.68, el.z)
     }
 
     // Top deck with the hexagonal opening.
@@ -522,18 +515,28 @@ export function buildField(
     plate.receiveShadow = true
     group.add(plate)
 
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(openingRadius + 0.015, 0.022, 6, 6),
-      trim,
+    // The HUB funnel: six dark ramps falling from the opening to a throat above
+    // the four base exits, so a scored FUEL rolls out instead of sitting on top.
+    const funnel = new THREE.Mesh(
+      new THREE.CylinderGeometry(openingRadius * 0.98, 0.24, 0.62, 6, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: 0x1a222a,
+        roughness: 0.85,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      }),
     )
-    rim.rotation.x = -Math.PI / 2
-    rim.position.set(el.x, h + 0.01, el.z)
-    group.add(rim)
+    funnel.position.set(el.x, h - 0.38, el.z)
+    funnel.castShadow = false
+    group.add(funnel)
 
-    // Physics rim around the opening.
-    const rimThickness = 0.065
-    const rimHeight = 0.16
-    const rimY = h + rimHeight / 2 - 0.08
+    // Physics: the deck is a solid panel everywhere except the hexagon, so only
+    // the thin slivers along the four roof edges get a collider.
+    const rimThickness = 0.062
+    const rimHeight = 0.05
+    const rimY = h - rimHeight / 2
     addCollider(rimThickness / 2, rimHeight / 2, d / 2, el.x - (w / 2 - rimThickness / 2), rimY, el.z)
     addCollider(rimThickness / 2, rimHeight / 2, d / 2, el.x + (w / 2 - rimThickness / 2), rimY, el.z)
     addCollider(w / 2 - rimThickness, rimHeight / 2, rimThickness / 2, el.x, rimY, el.z - (d / 2 - rimThickness / 2))
@@ -554,28 +557,42 @@ export function buildField(
     net.position.set(el.x - towardNeutral * (w / 2 + 0.005), h / 2 - 0.04, el.z)
     group.add(net)
 
+    // Four FUEL exits at the base facing the NEUTRAL ZONE, recessed into the
+    // wall with the FUEL counter's amber light in the mouth of each one.
     for (const zOffset of [-0.42, -0.14, 0.14, 0.42]) {
       addBox(
         group,
-        material(0x080b0e, 1, 0.1),
-        0.045,
+        material(0x05080a, 1, 0.05),
+        0.1,
         0.3,
-        0.2,
-        el.x + towardNeutral * (w / 2 + 0.02),
-        0.18,
+        0.21,
+        el.x + towardNeutral * (w / 2 - 0.045),
+        0.165,
         el.z + zOffset,
       )
       const glowStrip = addBox(
         group,
         basic(0xffc62e),
-        0.02,
-        0.05,
-        0.16,
-        el.x + towardNeutral * (w / 2 + 0.045),
-        0.08,
+        0.015,
+        0.045,
+        0.17,
+        el.x + towardNeutral * (w / 2 - 0.105),
+        0.055,
         el.z + zOffset,
       )
       glowStrip.castShadow = false
+      // Diffuser lip that guides a returning FUEL out onto the carpet.
+      const diffuser = addBox(
+        group,
+        material(0x3a444e, 0.5, 0.5),
+        0.16,
+        0.012,
+        0.22,
+        el.x + towardNeutral * (w / 2 + 0.06),
+        0.018,
+        el.z + zOffset,
+      )
+      diffuser.rotation.z = towardNeutral * -0.16
     }
 
     // AprilTags: two per face, as on the real HUB.
@@ -607,7 +624,7 @@ export function buildField(
     // DMX light bars along the top angles, one material per bar.
     const bars: THREE.MeshBasicMaterial[] = []
     const glows: THREE.SpriteMaterial[] = []
-    const barHeight = h + 0.1
+    const barHeight = h + 0.035
     const barPositions: [number, number, number, number, number, number][] = [
       [w + 0.04, 0.05, 0.07, 0, barHeight, -d / 2 - 0.035],
       [w + 0.04, 0.05, 0.07, 0, barHeight, d / 2 + 0.035],
@@ -649,7 +666,7 @@ export function buildField(
     })
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.02, 6, 40), ringMaterial)
     ring.rotation.x = -Math.PI / 2
-    ring.position.set(el.x, h + 0.14, el.z)
+    ring.position.set(el.x, h + 0.04, el.z)
     group.add(ring)
 
     const shockMaterial = new THREE.MeshBasicMaterial({
@@ -755,26 +772,48 @@ export function buildField(
   const buildBump = (el: FieldElement) => {
     const team = el.team === 'neutral' ? 'red' : el.team
     const [depth, height, width] = el.size
+    const lip = BUMP_LIP_M
     const mesh = new THREE.Mesh(
-      wedgeGeometry(depth, height, width),
-      material(TEAM_COLORS[team], 0.85, 0.05),
+      bumpGeometry(depth, height, width, lip),
+      material(TEAM_COLORS[team], 0.82, 0.06),
     )
     mesh.position.set(el.x, 0, el.z)
     mesh.castShadow = true
     mesh.receiveShadow = true
     group.add(mesh)
-    addBox(group, material(0xd7e2e9, 0.95, 0.02), depth * 0.24, 0.012, width * 0.97, el.x, height + 0.008, el.z)
+
+    // The BUMP is a plastic panel over a steel base assembly: a dark skirt along
+    // each 73 in edge and the 0.61 in lip that tears crews' ankles.
     for (const side of [-1, 1] as const) {
-      addBox(group, material(0x1f2a33, 0.7, 0.4), depth, height * 0.9, 0.04, el.x, height * 0.45, el.z + side * (width / 2 + 0.02))
+      addBox(
+        group,
+        material(0x232c34, 0.7, 0.35),
+        0.028,
+        lip + 0.012,
+        width - 0.02,
+        el.x + side * (depth / 2 - 0.014),
+        (lip + 0.012) / 2,
+        el.z,
+      )
     }
 
+    // Convex hull of the exact profile, so a robot rides the 15° ramps instead of
+    // hitting a wall, and FUEL rolls off the crest the same way it does live.
     const hd = depth / 2
     const hw = width / 2
-    const points = new Float32Array([
-      -hd, 0, -hw, hd, 0, -hw, 0, height, -hw,
-      -hd, 0, hw, hd, 0, hw, 0, height, hw,
-    ])
-    const desc = RAPIER.ColliderDesc.convexHull(points)
+    const points: number[] = []
+    for (const z of [-hw, hw]) {
+      for (const [x, y] of [
+        [-hd, 0],
+        [-hd, lip],
+        [0, height],
+        [hd, lip],
+        [hd, 0],
+      ] as const) {
+        points.push(x, y, z)
+      }
+    }
+    const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(points))
     if (desc) {
       world.createCollider(
         desc.setTranslation(el.x, 0, el.z).setFriction(0.75).setRestitution(0.05),
@@ -812,30 +851,48 @@ export function buildField(
   }
 
   const buildTrench = (el: FieldElement) => {
+    const team = el.team === 'neutral' ? 'red' : el.team
     const [w, h, d] = el.size
-    const legThickness = 0.08
-    const underpassHeight = 0.565
+    // GE-26200: 65.65 in overall across the field, 50.34 in clear between the two
+    // legs, 22.25 in clear under the arm and 40.25 in to the top.
+    const legThickness = (d - TRENCH_CLEAR_WIDTH_M) / 2
+    const underpassHeight = TRENCH_CLEAR_HEIGHT_M
     const armHeight = h - underpassHeight
     const metal = material(0x4a545e, 0.45, 0.6)
+    const trim = material(TEAM_COLORS[team], 0.45, 0.35, 1, TEAM_DEEP[team])
     for (const side of [-1, 1] as const) {
       const z = el.z + side * (d / 2 - legThickness / 2)
       addBox(group, metal, w, h, legThickness, el.x, h / 2, z)
       addCollider(w / 2, h / 2, legThickness / 2, el.x, h / 2, z)
     }
-    addBox(group, metal, w, armHeight, d - legThickness * 2, el.x, underpassHeight + armHeight / 2, el.z)
-    addBox(group, material(0x2b343d, 0.5, 0.4), w + 0.02, 0.04, d, el.x, h + 0.02, el.z)
-    addCollider(w / 2, armHeight / 2, (d - legThickness * 2) / 2, el.x, underpassHeight + armHeight / 2, el.z)
-    // Diagonal truss across the arm.
+    // The arm is the overhead beam a robot drives under; 47 in deep along the
+    // direction of travel, so it reads as a portal rather than a wall.
+    addBox(group, metal, w, armHeight, TRENCH_CLEAR_WIDTH_M, el.x, underpassHeight + armHeight / 2, el.z)
+    addCollider(w / 2, armHeight / 2, TRENCH_CLEAR_WIDTH_M / 2, el.x, underpassHeight + armHeight / 2, el.z)
+    // Cap plate and alliance trim along the top of the arm.
+    addBox(group, material(0x2b343d, 0.5, 0.4), w + 0.03, 0.045, d, el.x, h + 0.022, el.z)
+    addBox(group, trim, w + 0.034, 0.02, d * 0.92, el.x, h + 0.055, el.z)
+    for (const face of [-1, 1] as const) {
+      addBox(group, trim, w + 0.02, armHeight * 0.86, 0.02, el.x, underpassHeight + armHeight / 2, el.z + face * (d / 2 + 0.012))
+    }
+    // Diagonal truss across the arm, as on the welded assembly.
     for (let i = 0; i < 4; i += 1) {
-      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.42, 0.035), metal)
-      brace.position.set(el.x - w / 2 + 0.2 + i * (w - 0.4) / 3, (underpassHeight + h) / 2, el.z + (d / 2 - legThickness) - 0.02)
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.035, armHeight * 0.82, 0.035), metal)
+      brace.position.set(
+        el.x - w / 2 + 0.2 + (i * (w - 0.4)) / 3,
+        (underpassHeight + h) / 2,
+        el.z + (d / 2 - legThickness) - 0.03,
+      )
       brace.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.5
       group.add(brace)
     }
-    const team = el.team === 'neutral' ? 'red' : el.team
-    addBox(group, basic(TEAM_COLORS[team]), w * 0.92, 0.03, 0.03, el.x, h + 0.05, el.z - (d / 2 - legThickness))
-    addBox(group, material(0xf4f7f8, 0.9, 0), 0.2, 0.2, 0.02, el.x, 0.89, el.z + (d / 2 - legThickness + 0.02))
-    addBox(group, material(0x0b0f12, 0.9, 0), 0.13, 0.13, 0.01, el.x, 0.89, el.z + (d / 2 - legThickness + 0.035))
+    // AprilTag at 35 in (0.889 m) on each face of the arm, plus the underpass light.
+    for (const face of [-1, 1] as const) {
+      addBox(group, material(0xf4f7f8, 0.9, 0), 0.2, 0.2, 0.02, el.x, 0.889, el.z + face * (d / 2 + 0.008))
+      addBox(group, material(0x0b0f12, 0.9, 0), 0.13, 0.13, 0.012, el.x, 0.889, el.z + face * (d / 2 + 0.02))
+    }
+    const strip = addBox(group, basic(TEAM_COLORS[team]), w * 0.9, 0.02, 0.02, el.x, underpassHeight - 0.03, el.z)
+    strip.castShadow = false
   }
 
   for (const element of game.elements) {

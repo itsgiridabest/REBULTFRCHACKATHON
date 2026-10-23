@@ -84,7 +84,10 @@ describe('AiController', () => {
     // parked with a full hopper and never pulled the trigger.
     robot.spec = getRobotSpec('dumper-swerve')
     robot.heldFuel = 4
-    robot.pose = { x: 4.24 - 3.0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
+    const blueHub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'blue',
+    )!
+    robot.pose = { x: blueHub.x - 3.0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
     const ai = new AiController(robot, REBUILT, 'hard', { auto: true })
 
     let launched = false

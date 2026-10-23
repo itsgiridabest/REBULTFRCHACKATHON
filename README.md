@@ -8,26 +8,34 @@ the clock or an AI opponent.
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.11 — the visual asset rebuild.** Every field element is now modelled to
-the published 2026 REBUILT dimensions: 2 in gaffer-tape markings on neutral carpet, a 0.508 m
-polycarbonate guardrail, three driver stations per wall, chamfered HUB with its 1.059 m hex
-opening at 1.829 m, an alliance-colored TOWER with 0.686 / 1.143 / 1.600 m rungs, the correct
-1.668 m TRENCH span, the OUTPOST chute and corral, and the DEPOT barrier at its installed
-height. All 240 FUEL pieces draw through one instanced mesh, the robots are modular low-poly
+**Current milestone: v0.12 (in progress) — online multiplayer.** The room layer is in: five-character
+room codes, a Supabase Realtime transport that works on the static Vercel deployment, validated
+presence and host/guest pairing rules with a dual-ready gate. The host-authoritative match stream
+and lobby screens are next; see [Online multiplayer](#online-multiplayer-foundation).
+
+Built on **v0.11 — the visual asset rebuild**. Every field element is modelled to the published
+2026 REBUILT dimensions: 2 in gaffer-tape markings on neutral carpet, a 0.508 m
+polycarbonate guardrail, three driver stations per wall, the 15.347 × 8.069 m playing surface
+from the field drawing, each HUB centre 158.60 in out from its ALLIANCE WALL with a 1.065 m hex
+opening flush at 72 in, 44.40 x 73.00 in fifteen-degree BUMPs with their 0.61 in base lip, a
+1.668 m TRENCH span with its 50.34 x 22.25 in underpass, the OUTPOST chute and corral, and the
+DEPOT barrier at its installed height. All 240 FUEL pieces draw through one instanced mesh, the robots are modular low-poly
 models with alliance bumper numerals, and a top-down strategic camera joins the third-person
-driving view. Built on v0.10's autonomous period and drum volley. Multiplayer is not
-implemented; see [Roadmap](#roadmap).
+driving view. Built on v0.10's autonomous period and drum volley. Online multiplayer is in
+progress; see [Online multiplayer](#online-multiplayer-foundation) and the [Roadmap](#roadmap).
 
 ## Stack
 
 - Vite 8 + React 19 + TypeScript (strict)
 - Three.js for rendering
 - Rapier 3D (`@dimforge/rapier3d-compat`, WASM inlined) for physics
+- Supabase Realtime (public channels) as the online transport
 - Vitest for unit and physics-integration tests
-- No backend, database, account or paid service required
+- No backend, database, account or paid service required for single player
 
 All simulation work runs client-side. There are no serverless functions for physics, AI or
-per-frame work.
+per-frame work; online rooms connect the two browsers straight to Supabase Realtime, so the
+static Vercel deployment needs no API route.
 
 ## Getting started
 
@@ -212,6 +220,51 @@ Press C to cycle. The active preset is shown in the HUD. The strategic view is s
 cycle so it never drifts, and its camera up-axis is laid along the field's long axis so both
 alliances read side by side.
 
+## Online multiplayer (foundation)
+
+Online play is built as a **serverless** feature so it keeps working on the static Vercel
+deployment: two browsers join a public Supabase Realtime channel named after a five-character
+room code and exchange presence and gameplay messages directly. There is no API route, no
+database table and no player account.
+
+Shipped so far:
+
+- `src/net/roomCode.ts` — five-character codes from an unambiguous alphabet (no I/L/O/0/1),
+  normalised typed input, the `rebuilt:room:CODE` topic and `?room=CODE` share links.
+- `src/net/config.ts` — reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (or the
+  legacy `..._ANON_KEY`), rejects non-project URLs, and refuses secret keys so a service-role
+  key can never be bundled into the client.
+- `src/net/room.ts` — connects to the room channel, tracks presence keyed by a per-session
+  client id, re-validates every peer field because presence payloads are client controlled, and
+  exposes `setReady`, `send` and `close`.
+- `src/net/pairing.ts` — pure host/guest rules: the host drives red, the guest blue, only the
+  host can start, both players must be ready, and a duplicated role raises a conflict instead of
+  silently splitting the room.
+
+Not built yet: the host-authoritative match stream and the lobby screens. The intended model is
+that the host owns the match — it steps Rapier and broadcasts robot poses, all 240 FUEL
+positions and the authoritative clock/score about ten times a second, while the guest sends its
+drive input and renders the host's world. That keeps both players looking at the same match
+instead of two simulations that drift apart.
+
+### Configuration
+
+Set these in the workspace environment and in the Vercel project's environment variables, then
+rebuild — Vite inlines `VITE_*` values at build time:
+
+- `VITE_SUPABASE_URL` — `https://<project>.supabase.co`
+- `VITE_SUPABASE_PUBLISHABLE_KEY` — the publishable (or legacy anon) key
+
+Without them the app runs exactly as before; the future lobby will say online play is
+unconfigured rather than failing at load.
+
+### Security model
+
+Public Realtime channels are a transport, not an access-control system. A room code keeps rooms
+apart, but anyone who can reach the project can subscribe to a public topic and publish to it.
+Gameplay messages from a peer are therefore untrusted: no secret key is shipped, peer fields are
+re-validated, and scores are not authoritative across clients until the host stream lands.
+
 ## The game (REBUILT 2026, simplified)
 
 Rules are based on the official 2026 FRC Game Manual. The simulator is a deliberately
@@ -219,16 +272,16 @@ simplified approximation and is **not competition-accurate**.
 
 | Item | Simulator value | Source |
 | --- | --- | --- |
-| Field | 16.54 m × 8.07 m (651.2 in × 317.7 in) gray “Medallion” carpet | 2026 Manual §5.2 |
+| Field | 15.347 m × 8.069 m (604.20 in × 317.688 in) playing surface inside the walls, gray “Medallion” carpet; the welded perimeter is 651.22 in × 325.61 in | 2026 Drawings FE-2026, Manual §5.2 |
 | Guardrails | 0.508 m clear polycarbonate in aluminium rails, with gates | §5.2 |
-| HUB | 1.19 m square, 1.83 m opening height, 1.06 m hexagonal opening | §5.4 |
+| HUB | 1.194 m square (47.00 in), 1.829 m tall (72.000 in) with the deck flush at the top, 1.065 m hexagonal opening (41.932 in across the corners), 8 AprilTags at 1.124 m, four base exits facing the NEUTRAL ZONE. Centre 4.028 m (158.60 in) from its ALLIANCE WALL | GE-26300, §5.4 |
 | HUB lights | Alliance color at 100%; pulse 3 s before deactivation; white chase in TRANSITION; off when inactive | §5.4 Table 5-3 |
-| BUMP | 1.128 m deep × 1.854 m wide × 0.165 m tall, 15° alliance-colored ramps | §5.5 |
-| TRENCH | 1.194 m deep × 1.668 m wide × 1.022 m tall; 1.279 × 0.565 m underpass | §5.6 |
+| BUMP | 1.128 m deep (44.40 in) × 1.854 m wide (73.00 in) × 0.167 m crest (6.56 in), 0.0155 m (0.61 in) base lip and 15° alliance-colored HDPE ramps; two per HUB, flush against it | GE-26100, §5.5 |
+| TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP | GE-26200, §5.6 |
 | DEPOT | 1.07 m × 0.686 m steel barrier | §5.7 |
 | TOWER | 1.143 m × 1.251 m × 1.988 m, rungs at 0.686 / 1.143 / 1.6 m | §5.8 |
 | OUTPOST | 0.808 × 0.178 m chute opening at 0.714 m, 15° chute | §5.9.2 |
-| FUEL | 0.15 m diameter, 0.215 kg yellow foam sphere | §5.10.1 |
+| FUEL | 0.15 m diameter, 0.215 kg orange high-vis foam sphere | §5.10.1 |
 | Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m neutral corral. Simulator: 240 total (24 / 24 / 192 incl. preloads) | §6.3.4 |
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
 | Audio cues | match start, buzzer, three bells, shift “power up”, steam whistle, buzzer | §5.12 Table 5-4 |
@@ -334,6 +387,11 @@ src/
     types.ts              Season-agnostic game definition schema
     rebuilt.ts            REBUILT 2026 data (field, pieces, timing, scoring)
   robots/specs.ts         Three robot configurations plus the AI spec
+  net/
+    roomCode.ts           Room codes, realtime topic and ?room= share links
+    config.ts             Supabase project/key validation from Vite env
+    room.ts               Realtime room: presence roster, ready state, broadcast
+    pairing.ts            Host/guest slot and readiness rules (pure)
   lib/
     format.ts             Clock/heading/speed formatting
     stats.ts              Local career statistics (localStorage, guarded)
@@ -408,6 +466,7 @@ Third-party software licenses:
 - Rapier — Apache-2.0
 - React — MIT
 - Vite — MIT
+- Supabase JS — MIT
 
 Any future robot model must have a verified license and attribution before inclusion. When no
 suitable licensed model exists, the simulator keeps an original placeholder and labels it.
@@ -469,11 +528,11 @@ These were reviewed for presentation and mechanics, not copied:
   and [Turret vs Big dumper](https://www.chiefdelphi.com/t/turret-vs-big-dumper/516220): the
   30–60 range and the volume-vs-flexibility trade-off.
 
-## Testing performed (v0.11)
+## Testing performed (v0.12)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **74 tests passed**:
+- `npm test` — **97 tests passed**:
   - formatting helpers;
   - Rapier drivetrain acceleration, top speed, braking, coasting, strafe, yaw limit, wall
     collision and tank no-strafe behaviour;
@@ -522,14 +581,26 @@ These were reviewed for presentation and mechanics, not copied:
   - server-rendered HUD, start, results, pause and loading screens (scoreboard test IDs, countdown,
     warning lamp, match-flow explainer, role badge/turret readout, AUTO/TELEOP/TOWER breakdown,
     the `AUTO RUN · INPUT LOCKED` badge, the `VOLLEY 4` readout and every camera chip);
-  - the rebuilt visual assets, headlessly: the field constructs over 120 meshes, the corrected
-    1.668 m TRENCH span is in the game data, every FUEL slot renders above the carpet at full
-    scale through one `InstancedMesh`, and eight held pieces appear in the hopper after a preload.
+  - the rebuilt visual assets, headlessly: the field constructs over 120 meshes, every FUEL slot
+    renders above the carpet at full scale through one `InstancedMesh`, and eight held pieces
+    appear in the hopper after a preload;
+  - the field geometry against the drawings: the 604.20 x 317.688 in playing surface, each HUB
+    centre 158.60 in from its ALLIANCE WALL, the BUMP's 44.40 x 73.00 in footprint with its 6.56 in
+    crest, 0.61 in lip and a 15° ramp, the TRENCH's 65.65 in span with a 50.34 x 22.25 in underpass
+    between the BUMP and the guardrail;
+  - the online foundation: room codes (alphabet, normalisation, topic and share links), Supabase
+    config validation (project URL, publishable/anon fallback, secret-key rejection) and the
+    host/guest pairing rules (slots, dual readiness, start authority, duplicate-role conflicts).
 
-A browser smoke test was not re-run in the environment used for v0.11. The arena geometry, FUEL
+A browser smoke test was not re-run in the environment used for v0.12. The arena geometry, FUEL
 instance buffer and robot meshes are exercised in Node without WebGL (the assets test above), and
-`freebuff-preview` serves the page, but the new lighting rig, shadows, bumper numerals and the
+`freebuff-preview` serves the page, but the lighting rig, shadows, bumper numerals and the
 strategic camera framing should still be spot-checked in a GPU-backed browser before release.
+
+The online transport has **not** been exercised against a live Supabase project: no keys are
+configured in this workspace, so `connectRoom` is covered by types, validation unit tests and
+review only. Joining a room from two browsers is the first thing to check once the two `VITE_`
+keys are set.
 
 ### Performance note
 
@@ -608,4 +679,7 @@ bodies, static field), so rendering is expected to be the limiting factor.
   OUTPOST, DEPOT, BUMP, TRENCH and guardrail geometry, taped carpet markings, driver stations,
   one instanced draw for all FUEL, modular robot models with alliance bumper numerals, a
   competition lighting rig and a top-down strategic camera.
+- **v0.12** 🚧 Online multiplayer. Room codes, the Supabase Realtime transport, validated presence
+  and host/guest pairing rules are in. The host-authoritative match stream, lobby screens and
+  remote input are next.
 - **Multiplayer** after single-player is stable; architecture proposal only, not implemented.

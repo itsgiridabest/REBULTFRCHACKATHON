@@ -4,9 +4,14 @@
  * blue alliance wall, +z runs across the field. Field center is the origin.
  */
 export const FIELD = {
-  /** Official REBUILT field is ~8.07 m wide by ~16.54 m long (317.7 in x 651.2 in). */
-  widthM: 8.07,
-  lengthM: 16.54,
+  /**
+   * Playing surface inside the perimeter walls: 604.20 in x 317.688 in
+   * (15.347 m x 8.069 m). The welded perimeter is 651.22 in x 325.61 in overall;
+   * the extra length is the 23.51 in driver-station decking behind each
+   * ALLIANCE WALL and the extra width is the 3.96 in long guardrails.
+   */
+  widthM: 8.0693,
+  lengthM: 15.3467,
   wallHeightM: 0.6,
   carpetFriction: 0.85,
 } as const
