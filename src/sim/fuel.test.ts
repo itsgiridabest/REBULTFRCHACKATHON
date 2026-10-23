@@ -195,7 +195,9 @@ describe('FuelManager', () => {
     const cold = fuel.shotStatus(robot)
     expect(cold.exitSpeedMs).toBeLessThan(aimed.exitSpeedMs)
     expect(cold.maxRangeM).toBeLessThan(warmBand.max - 1)
-    expect(cold.minRangeM).toBeLessThan(warmBand.min)
+    // The near edge is set by the throttled wheel and the bumper, not by the
+    // flywheel, so a cold launcher is still usable right in front of the HUB.
+    expect(cold.minRangeM).toBeCloseTo(warmBand.min, 6)
 
     fuel.dispose()
     field.dispose()
@@ -371,13 +373,17 @@ describe('FuelManager', () => {
     world.free()
   })
 
-  it('only fires from inside the HUB band', () => {
+  it('fires up close by throttling the wheel, and only refuses a HUB out of range', () => {
     const { world, scene, field, robot } = createWorld()
     const hub = REBUILT.elements.find(
       (element) => element.kind === 'hub' && element.team === 'red',
     )!
+    let scored = 0
     const fuel = new FuelManager(world, scene, REBUILT, {
-      onScore: () => 1,
+      onScore: () => {
+        scored += 1
+        return 1
+      },
       onInactive: () => undefined,
     })
     expect(fuel.preload(robot, 1)).toBe(1)
@@ -393,23 +399,79 @@ describe('FuelManager', () => {
       robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     }
 
-    // Too close: the trigger is locked and the piece stays in the hopper.
+    // Standing on the HUB: the trigger is NOT locked. The wheel bleeds down so
+    // the steep arc still drops through the opening, the way a driver feathers
+    // the trigger instead of backing away.
     standAt(hub.x + 1.5, hub.z)
-    expect(fuel.shotStatus(robot).zone).toBe('close')
-    expect(fuel.insideShootingBand(robot)).toBe(false)
-    expect(fuel.tryLaunch(robot)).toBe(false)
-    expect(robot.heldFuel).toBe(1)
+    const close = fuel.shotStatus(robot)
+    expect(close.zone).toBe('good')
+    expect(close.exitSpeedMs).toBeLessThan(robot.spec.shooterExitSpeedMs)
+    expect(fuel.insideShootingBand(robot)).toBe(true)
+    expect(fuel.tryLaunch(robot)).toBe(true)
+    expect(robot.heldFuel).toBe(0)
+    runShot(world, fuel, robot)
+    expect(scored).toBe(1)
 
     // Too far: the damped ball cannot reach, so the launcher stays locked.
+    fuel.releaseHeld(robot)
+    expect(fuel.preload(robot, 1)).toBe(1)
     standAt(4, 3.4)
+    const heldBefore = robot.heldFuel
     expect(fuel.shotStatus(robot).zone).toBe('far')
+    expect(fuel.insideShootingBand(robot)).toBe(false)
     expect(fuel.tryLaunch(robot)).toBe(false)
-    expect(robot.heldFuel).toBe(1)
+    expect(robot.heldFuel).toBe(heldBefore)
 
     // Inside the painted band the shot is allowed.
     standAt(0.85, 2.15)
     expect(fuel.insideShootingBand(robot)).toBe(true)
     expect(fuel.tryLaunch(robot)).toBe(true)
+    expect(robot.heldFuel).toBeLessThan(heldBefore)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('keeps dumping volleys while the trigger is held', () => {
+    const { world, scene, field, robot } = createWorld('dumper-swerve')
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    let cycles = 0
+    const drops: number[] = []
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 1,
+      onInactive: () => undefined,
+      onLaunch: () => {
+        cycles += 1
+      },
+    })
+    expect(fuel.preload(robot, 50)).toBe(50)
+    // Stand a little off the exit lane so scored pieces rolling back out of the
+    // HUB are not re-collected mid-test.
+    robot.body.setTranslation({ x: hub.x + 3.2, y: 0.16, z: hub.z + 1.4 }, true)
+    const aim = Math.atan2(hub.x - (hub.x + 3.2), hub.z - (hub.z + 1.4))
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(aim / 2), z: 0, w: Math.cos(aim / 2) },
+      true,
+    )
+
+    // Hold the trigger for seven seconds without letting go: the drum has to
+    // re-fire every 0.45 s on its own, four pieces at a time, until it is dry.
+    for (let i = 0; i < 7 * 60; i += 1) {
+      robot.updateMechanism(DT, true)
+      if (fuel.tryLaunch(robot)) drops.push(robot.heldFuel)
+      world.step()
+      fuel.update(DT, [robot])
+    }
+
+    // 50 FUEL / 4 per volley = 12 full cycles plus a final two-piece cycle.
+    expect(cycles).toBe(13)
+    expect(drops).toHaveLength(13)
+    expect(drops[0]).toBe(46)
+    expect(drops[drops.length - 1]).toBe(0)
     expect(robot.heldFuel).toBe(0)
 
     fuel.dispose()
@@ -531,7 +593,7 @@ describe('FuelManager', () => {
   })
 
   it('dumps a four-piece volley per trigger from the drum', () => {
-    const { world, scene, field, robot } = createWorld('dumper-tank')
+    const { world, scene, field, robot } = createWorld('dumper-swerve')
     const hub = REBUILT.elements.find(
       (element) => element.kind === 'hub' && element.team === 'red',
     )!
@@ -567,7 +629,7 @@ describe('FuelManager', () => {
   })
 
   it('fills a 50-FUEL dumper hopper without exceeding capacity', () => {
-    const { world, scene, field, robot } = createWorld('dumper-tank')
+    const { world, scene, field, robot } = createWorld('dumper-swerve')
     const fuel = new FuelManager(world, scene, REBUILT, {
       onScore: () => 1,
       onInactive: () => undefined,

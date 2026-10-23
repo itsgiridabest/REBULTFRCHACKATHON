@@ -26,7 +26,7 @@ function statusClass(snapshot: Snapshot): string {
 }
 
 const ZONE_LABEL: Record<ShotStatus['zone'], string> = {
-  close: 'TOO CLOSE',
+  close: 'CLOSE RANGE',
   good: 'IN RANGE',
   far: 'TOO FAR',
 }
@@ -89,9 +89,7 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
             <div className="robot-line">
               <strong>{snapshot.robotName}</strong>
               <span className="role-chip">{snapshot.robotRole}</span>
-              <span className="muted">
-                {snapshot.robotId.includes('tank') ? 'TANK' : 'SWERVE'}
-              </span>
+              <span className="muted">{snapshot.drivetrain.toUpperCase()}</span>
             </div>
             <div className="opponent-line">
               {snapshot.aiCount > 0
@@ -319,7 +317,7 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
                 }
                 data-testid="shot-align"
               >
-                {snapshot.shooter.zone !== 'good'
+                {snapshot.shooter.zone === 'far'
                   ? 'FIRE LOCKED'
                   : snapshot.shooter.aligned
                     ? 'ON TARGET'

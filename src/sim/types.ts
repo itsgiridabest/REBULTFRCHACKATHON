@@ -152,6 +152,7 @@ export interface Snapshot {
   robotName: string
   robotId: string
   robotRole: string
+  drivetrain: DrivetrainKind
   hasTurret: boolean
   /** Turret angle relative to the chassis, in degrees. */
   turretDeg: number

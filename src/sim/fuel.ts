@@ -11,7 +11,7 @@ import {
   openingRise,
   shootingBand,
   solveAim,
-  solveLaunch,
+  solveShot,
 } from './ballistics'
 
 /**
@@ -217,7 +217,10 @@ export class FuelManager {
     for (const ball of this.balls) {
       if (ball.mode !== 'field') continue
       const position = ball.body.translation()
-      if (position.y > 0.8) continue
+      // The intake mouth only reaches below 0.58 m, and FUEL stacked in an
+      // OUTPOST chute sits above that. Chasing it would drive the robot into
+      // the chute wall for the rest of the match, so it is not a target.
+      if (position.y > 0.6) continue
       const dx = position.x - x
       const dz = position.z - z
       const distance = dx * dx + dz * dz
@@ -478,18 +481,22 @@ export class FuelManager {
     return this.solveLaunch(robot, robot.getPose(), velocity).status
   }
 
-  /** True when the robot is standing inside its own HUB's scoring band. */
+  /**
+   * True when the robot is standing inside its own HUB's scoring band. This is
+   * exactly the condition `tryLaunch` uses, so the HUD never says "in range"
+   * while the trigger is locked (or the other way round).
+   */
   insideShootingBand(robot: Robot): boolean {
     const velocity = robot.body.linvel()
-    return this.solveLaunch(robot, robot.getPose(), velocity).status.zone === 'good'
+    return this.solveLaunch(robot, robot.getPose(), velocity).status.zone !== 'far'
   }
 
   /**
    * Launch from the hopper. A single-barrel launcher fires one piece; a drum
    * dumper throws its whole volley (up to `spec.volley`) per trigger, side by
    * side with a little spread. Returns false when empty, cold, on cooldown, or
-   * when the robot is outside its HUB's band: shots only leave the launcher
-   * from inside the ring painted around your own HUB.
+   * when the HUB is simply out of reach: a close shot is throttled instead of
+   * being locked, so a dumper parked on its own HUB can keep dumping.
    */
   tryLaunch(robot: Robot): boolean {
     if ((this.launchCooldowns.get(robot) ?? 0) > 0) return false
@@ -500,8 +507,10 @@ export class FuelManager {
     const pose = robot.getPose()
     const velocity = robot.body.linvel()
     const solution = this.solveLaunch(robot, pose, velocity)
-    if (solution.status.zone !== 'good') return false
+    if (solution.status.zone === 'far') return false
 
+    // The wheel may have been throttled down for a close shot; the whole volley
+    // leaves at that one speed, the way a drum driven by a single flywheel does.
     const volley = Math.max(1, Math.min(robot.spec.volley, list.length))
     const rise = openingRise(this.game.hub.openingHeightM)
     const exitSpeed = solution.status.exitSpeedMs
@@ -525,7 +534,9 @@ export class FuelManager {
         solution.muzzleZ -
         Math.sin(solution.yaw) * lateral +
         Math.cos(solution.yaw) * forward
-      const arc = solveLaunch(exitSpeed * speedScale, solution.aimDistanceM, rise)
+      // Each piece is re-solved for its own exit speed so the fan still drops
+      // into the opening instead of straddling the rim.
+      const arc = solveShot(exitSpeed * speedScale, solution.aimDistanceM, rise)
       const horizontal = exitSpeed * speedScale * Math.cos(arc.angleRad)
       this.launchBall(robot, ball, {
         muzzleX,
@@ -616,6 +627,8 @@ export class FuelManager {
     let aligned = false
     let angle = Math.PI / 4
     let zone: ShotStatus['zone'] = 'far'
+    /** Exit speed the launcher actually runs at (throttled for a close shot). */
+    let speed = exitSpeed
     let dirYaw = pose.yaw
     let muzzleX = pose.x
     let muzzleZ = pose.z
@@ -638,19 +651,21 @@ export class FuelManager {
       // Aim from the launcher mouth, not the chassis centre: the muzzle sits
       // ahead of the robot, and using centre distance overshoots every shot.
       let aim = solveAim(pose, { x: hub.x, z: hub.z }, muzzleOffset, aimRange)
-      let solution = solveLaunch(exitSpeed, aim.distanceM, rise)
       // Shoot-on-the-move: the ball carries the robot's velocity, so aim at the
       // HUB pulled back along that motion by the ball's actual flight time. The
-      // travel is damped like the ball, so the lead is exact, not a guess.
+      // travel is damped like the ball, so the lead is exact, not a guess. Each
+      // pass re-plans the wheel too, because a throttled close shot has a
+      // different flight time than a full-speed one.
+      let plan = solveShot(exitSpeed, aim.distanceM, rise)
       for (let pass = 0; pass < 3; pass += 1) {
-        const travel = dragTravel(solution.timeS)
+        const travel = dragTravel(plan.timeS)
         aim = solveAim(
           pose,
           { x: hub.x - inheritX * travel, z: hub.z - inheritZ * travel },
           muzzleOffset,
           aimRange,
         )
-        solution = solveLaunch(exitSpeed, aim.distanceM, rise)
+        plan = solveShot(exitSpeed, aim.distanceM, rise)
       }
 
       aimError = aim.aimErrorRad
@@ -659,12 +674,13 @@ export class FuelManager {
       muzzleX = aim.muzzleX
       muzzleZ = aim.muzzleZ
       aimDistance = aim.distanceM
-      angle = solution.angleRad
-      zone = solution.zone
+      angle = plan.angleRad
+      zone = plan.zone
+      speed = plan.exitSpeedMs
       robot.turretYaw = turret ? wrapAngle(dirYaw - pose.yaw) : 0
     }
 
-    const horizontal = exitSpeed * Math.cos(angle)
+    const horizontal = speed * Math.cos(angle)
     return {
       status: {
         rpm,
@@ -672,7 +688,7 @@ export class FuelManager {
         aligned,
         zone,
         aimErrorRad: aimError,
-        exitSpeedMs: exitSpeed,
+        exitSpeedMs: speed,
         angleDeg: (angle * 180) / Math.PI,
         minRangeM: band.minM,
         maxRangeM: band.maxM,
@@ -681,7 +697,7 @@ export class FuelManager {
         // The ball leaves the mouth with the launcher's speed plus whatever the
         // mouth was already doing, which is exactly what the lead compensated.
         x: Math.sin(dirYaw) * horizontal + inheritX,
-        y: exitSpeed * Math.sin(angle),
+        y: speed * Math.sin(angle),
         z: Math.cos(dirYaw) * horizontal + inheritZ,
       },
       yaw: dirYaw,

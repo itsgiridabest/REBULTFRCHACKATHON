@@ -3,12 +3,14 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { AiController, type AiRobotLike, type AiWorld } from './ai'
 import { MatchController } from '../game/match'
 import { REBUILT } from '../game/rebuilt'
-import type { DriveCommand, TeamId } from './types'
+import type { DriveCommand, RobotSpec, TeamId } from './types'
 import type { RobotPose } from './robot'
+import { getRobotSpec } from '../robots/specs'
 
 class FakeRobot implements AiRobotLike {
   readonly team: TeamId = 'blue'
   readonly fuelCapacity = 8
+  spec?: RobotSpec
   heldFuel = 0
   pose: RobotPose = { x: 0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
   command: DriveCommand = { forward: 0, strafe: 0, omega: 0 }
@@ -71,6 +73,29 @@ describe('AiController', () => {
         ai.clearLaunch()
       }
     }
+    expect(ai.getState()).toBe('score')
+    expect(launched).toBe(true)
+  })
+
+  it('fires a dumper from its own 3 m firing spot', () => {
+    const { robot, world } = createWorld()
+    // The old hard-coded 3.5-6.6 m window suppressed exactly this shot: a
+    // dumper's own HUB is about 3.0 m from its firing spot, so the routine
+    // parked with a full hopper and never pulled the trigger.
+    robot.spec = getRobotSpec('dumper-swerve')
+    robot.heldFuel = 4
+    robot.pose = { x: 4.24 - 3.0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'hard', { auto: true })
+
+    let launched = false
+    for (let i = 0; i < 240 && !launched; i += 1) {
+      ai.update(1 / 60, world)
+      if (ai.wantsLaunch()) {
+        launched = true
+        ai.clearLaunch()
+      }
+    }
+
     expect(ai.getState()).toBe('score')
     expect(launched).toBe(true)
   })

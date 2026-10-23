@@ -3,7 +3,7 @@ import { AI_ROBOT_SPEC, DEFAULT_ROBOT_ID, ROBOT_SPECS, getRobotSpec } from './sp
 
 describe('robot roster', () => {
   it('models the real REBUILT archetypes', () => {
-    const dumper = getRobotSpec('dumper-tank')
+    const dumper = getRobotSpec('dumper-swerve')
     const turret = getRobotSpec('turret-swerve')
     const cycler = getRobotSpec('sprinter-swerve')
 
@@ -14,7 +14,7 @@ describe('robot roster', () => {
     expect(dumper.fuelCapacity).toBeGreaterThan(turret.fuelCapacity)
     expect(turret.fuelCapacity).toBeGreaterThan(cycler.fuelCapacity)
 
-    // The turret aims independently; the dumper has to move the chassis.
+    // The turret aims independently; the dumper has to point the chassis.
     expect(turret.turret).toBe(true)
     expect(turret.turretHalfRangeRad).toBeGreaterThan(Math.PI / 2)
     expect(dumper.turret).toBe(false)
@@ -25,6 +25,9 @@ describe('robot roster', () => {
     // volley / interval and it out-feeds the single-barrel turret.
     const feedRate = (spec: typeof turret) => spec.volley / spec.shotIntervalS
     expect(dumper.volley).toBe(4)
+    // A dumper swerve keeps the drum fed while strafing, so it never has to
+    // stop driving to line up like a tank dumper would.
+    expect(dumper.drivetrain).toBe('swerve')
     expect(turret.volley).toBe(1)
     expect(cycler.volley).toBe(1)
     expect(feedRate(dumper)).toBeGreaterThan(7)
@@ -47,7 +50,7 @@ describe('robot roster', () => {
       expect(spec.muzzleOffsetM).toBeGreaterThan(0)
     }
     expect(getRobotSpec('turret-swerve').muzzleOffsetM).toBeLessThan(
-      getRobotSpec('dumper-tank').muzzleOffsetM,
+      getRobotSpec('dumper-swerve').muzzleOffsetM,
     )
   })
 })

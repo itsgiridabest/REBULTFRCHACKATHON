@@ -30,6 +30,7 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     robotName: 'Turret',
     robotId: 'turret-swerve',
     robotRole: 'TURRET',
+    drivetrain: 'swerve',
     hasTurret: true,
     turretDeg: 12,
     team: 'red',
@@ -112,6 +113,7 @@ describe('HUD and screens render', () => {
     expect(markup).toContain('RED HUB')
     expect(markup).toContain('BLUE HUB')
     expect(markup).toContain('TURRET')
+    expect(markup).toContain('SWERVE')
     expect(markup).toContain('role-chip')
     expect(markup).toContain('data-testid="shot-feed"')
   })
@@ -165,6 +167,28 @@ describe('HUD and screens render', () => {
     )
     expect(locked).toContain('TOO FAR')
     expect(locked).toContain('FIRE LOCKED')
+
+    // A close shot is throttled, not locked: it still fires at the HUB.
+    const close = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          shooter: {
+            rpm: 0.7,
+            distanceM: 1.2,
+            aligned: true,
+            zone: 'close',
+            aimErrorRad: 0.03,
+            exitSpeedMs: 6.1,
+            angleDeg: 78,
+            minRangeM: 0.6,
+            maxRangeM: 8.4,
+          },
+        }),
+      }),
+    )
+    expect(close).toContain('CLOSE RANGE')
+    expect(close).not.toContain('FIRE LOCKED')
+    expect(close).toContain('ON TARGET')
   })
 
   it('flags the autonomous run and a drum volley', () => {

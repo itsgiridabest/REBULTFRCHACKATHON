@@ -3,6 +3,7 @@ import {
   GRAVITY,
   dragTravel,
   maxRange,
+  minimumExitSpeed,
   minRange,
   openingRise,
   peakArc,
@@ -10,6 +11,7 @@ import {
   simulateArc,
   solveAim,
   solveLaunch,
+  solveShot,
 } from './ballistics'
 
 const rise = openingRise(1.83)
@@ -40,17 +42,39 @@ describe('FUEL ballistics', () => {
     expect(maxRange(6.2, rise)).toBeLessThan(maxRange(VECTOR, rise))
   })
 
-  it('reports a band that brackets the scoring range', () => {
+  it('reports a band that brackets the scoring range right up to the HUB', () => {
     const band = shootingBand(VECTOR, rise)
-    expect(band.minM).toBeGreaterThan(1.8)
-    expect(band.minM).toBeLessThan(3)
+    // The near edge is the throttled wheel's shortest lob, not the full-speed
+    // minimum, so there is no dead zone just in front of the HUB.
+    expect(band.minM).toBeGreaterThan(0.3)
+    expect(band.minM).toBeLessThan(1.2)
     expect(band.maxM).toBeGreaterThan(6)
     expect(band.maxM).toBeLessThan(7.5)
 
     for (const distance of [band.minM + 0.05, (band.minM + band.maxM) / 2, band.maxM - 0.05]) {
-      expect(solveLaunch(VECTOR, distance, rise).zone).toBe('good')
+      expect(solveShot(VECTOR, distance, rise).zone).toBe('good')
     }
-    expect(minRange(VECTOR, rise)).toBeCloseTo(band.minM, 6)
+    expect(band.maxM).toBeCloseTo(maxRange(VECTOR, rise), 6)
+    expect(minRange(VECTOR, rise)).toBeGreaterThan(band.minM)
+  })
+
+  it('throttles the wheel instead of locking the trigger up close', () => {
+    const close = solveShot(VECTOR, 1.4, rise)
+    expect(solveLaunch(VECTOR, 1.4, rise).zone).toBe('close')
+    expect(close.zone).toBe('good')
+    expect(close.throttled).toBe(true)
+    expect(close.exitSpeedMs).toBeLessThan(VECTOR)
+    expect(close.exitSpeedMs).toBeGreaterThanOrEqual(minimumExitSpeed(rise))
+
+    // The throttled arc really does drop through the opening at 1.4 m.
+    const arc = simulateArc(close.exitSpeedMs, close.angleRad, rise)
+    expect(arc).not.toBeNull()
+    expect(arc!.rangeM).toBeCloseTo(1.4, 2)
+
+    // At range the wheel runs flat out.
+    const mid = solveShot(VECTOR, 5, rise)
+    expect(mid.throttled).toBe(false)
+    expect(mid.exitSpeedMs).toBe(VECTOR)
   })
 
   it('aims from the launcher mouth so the shot lands on target', () => {
@@ -112,11 +136,12 @@ describe('FUEL ballistics', () => {
     expect(lead).toBeLessThan(straight!.timeS)
   })
 
-  it('gives a faster flywheel a longer, higher-arcing band', () => {
+  it('gives a faster flywheel a longer band without moving the near edge out', () => {
     const slow = shootingBand(8.8, rise)
     const fast = shootingBand(10.3, rise)
     expect(fast.maxM).toBeGreaterThan(slow.maxM)
-    // A faster shot needs a steeper lob up close, so the near edge moves out.
-    expect(fast.minM).toBeGreaterThan(slow.minM)
+    // Both wheels can be throttled to the same slowest lob, so a fast robot is
+    // not punished in front of its own HUB.
+    expect(fast.minM).toBeCloseTo(slow.minM, 6)
   })
 })

@@ -1,7 +1,8 @@
 import type { GameDefinition } from '../game/types'
 import type { MatchController } from '../game/match'
-import type { DriveCommand, TeamId } from './types'
+import type { DriveCommand, RobotSpec, TeamId } from './types'
 import type { Robot, RobotPose } from './robot'
+import { openingRise, shootingBand } from './ballistics'
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard'
 
@@ -16,6 +17,8 @@ export type AiState =
 export interface AiRobotLike {
   readonly team: TeamId
   readonly fuelCapacity: number
+  /** Physical limits, used to derive this robot's own firing window. */
+  readonly spec?: RobotSpec
   heldFuel: number
   /** Normalized flywheel speed; absent in lightweight test doubles. */
   shooterRpm?: number
@@ -124,6 +127,11 @@ export class AiController {
   private blockedTime = 0
   private recoverRemaining = 0
   private fireHold = 0
+  /** True once the AUTO routine has spent the FUEL it started the match with. */
+  private autoPreloadSpent = false
+  /** Pieces the robot got stuck trying to reach, and when to try again. */
+  private readonly blacklist: { x: number; z: number; until: number }[] = []
+  private clock = 0
   private targetX = 0
   private targetZ = 0
   private targetDistance = Infinity
@@ -132,10 +140,16 @@ export class AiController {
   private robots: readonly (AiRobotLike | Robot)[] = []
   private hubActive = true
   private readonly obstacles: Obstacle[] = []
+  /** FUEL worth carrying before cycling back to the HUB. Real robots do not
+   * wait for a completely full hopper, and a dumper wants two drum volleys. */
+  private readonly loadTarget: number
   private readonly hubX: number
   private readonly hubZ: number
   private readonly towerX: number
   private readonly towerZ: number
+  /** Distances from the HUB centre this launcher can actually score from. */
+  private readonly fireMinM: number
+  private readonly fireMaxM: number
 
   constructor(
     robot: AiRobotLike,
@@ -152,6 +166,20 @@ export class AiController {
     )
     this.hubX = hub?.x ?? (robot.team === 'red' ? -4.24 : 4.24)
     this.hubZ = hub?.z ?? 0
+    // A firing window belongs to the robot, not the game: the 50-FUEL dumper
+    // has a longer muzzle and a slower wheel than the turret, so its near edge
+    // sits much closer to the HUB. Hard-coding one window left dumpers parked
+    // inside their own scoring range with a full hopper, never shooting.
+    const rise = openingRise(game.hub.openingHeightM)
+    const band = robot.spec
+      ? shootingBand(robot.spec.shooterExitSpeedMs, rise, robot.spec.muzzleOffsetM)
+      : { minM: 0.8, maxM: 8.2 }
+    // Keep a margin inside both edges so a shot is never requested on the rim of
+    // the band, where a single physics step of drift would trip the lock.
+    this.fireMaxM = Math.max(1.6, band.maxM - 0.3)
+    const near = Math.max(0.9, Math.min(band.minM, this.fireMaxM - 1.2))
+    this.fireMinM = near + 0.3
+    this.loadTarget = Math.max(4, Math.min(8, robot.fuelCapacity))
     const tower = game.elements.find(
       (element) => element.kind === 'tower' && element.team === robot.team,
     )
@@ -184,6 +212,9 @@ export class AiController {
     this.blockedTime = 0
     this.recoverRemaining = 0
     this.fireHold = 0
+    this.autoPreloadSpent = false
+    this.blacklist.length = 0
+    this.clock = 0
     this.targetDistance = Infinity
     this.moving = false
     this.launchReady = false
@@ -208,6 +239,12 @@ export class AiController {
     this.launchReady = false
     this.robots = world.robots
     this.hubActive = world.match.activeHub[this.robot.team]
+    this.clock += dt
+    if (this.blacklist.length > 0) {
+      for (let i = this.blacklist.length - 1; i >= 0; i -= 1) {
+        if (this.blacklist[i]!.until <= this.clock) this.blacklist.splice(i, 1)
+      }
+    }
 
     if (this.state === 'recover') {
       this.recoverRemaining -= dt
@@ -246,15 +283,14 @@ export class AiController {
 
     // The autonomous routine spends its preloads first: scoring them is the
     // whole point of an auto, so it does not wander off to collect instead.
-    if (
-      this.auto &&
-      match.phase === 'auto' &&
-      this.robot.heldFuel > 0 &&
-      this.state !== 'score' &&
-      this.hubActive
-    ) {
-      this.enterState('score')
-      return
+    // Once the preload is gone it plays a normal match, filling the hopper
+    // before shooting instead of firing a single piece into a half-empty HUB.
+    if (this.auto && match.phase === 'auto' && !this.autoPreloadSpent) {
+      if (this.robot.heldFuel === 0) this.autoPreloadSpent = true
+      else if (this.state !== 'score' && this.hubActive) {
+        this.enterState('score')
+        return
+      }
     }
 
     if (inEndgame && timeLeft < this.tuning.climbLeadS && match.canClimb(this.robot.team)) {
@@ -268,7 +304,7 @@ export class AiController {
     if (!match.activeHub[this.robot.team]) {
       if (this.robot.heldFuel < this.robot.fuelCapacity) {
         const piece = world.fuel.nearestPiece(pose.x, pose.z, this.tuning.searchRadiusM)
-        if (piece) {
+        if (piece && !this.isBlacklisted(piece.x, piece.z)) {
           if (this.state !== 'collect') this.enterState('collect')
           this.targetX = piece.x
           this.targetZ = piece.z
@@ -283,7 +319,7 @@ export class AiController {
 
     if (this.state === 'score' && this.robot.heldFuel > 0) return
 
-    if (this.robot.heldFuel >= this.robot.fuelCapacity) {
+    if (this.robot.heldFuel >= this.loadTarget) {
       this.enterState('score')
       return
     }
@@ -293,7 +329,7 @@ export class AiController {
       pose.z,
       this.tuning.searchRadiusM,
     )
-    if (piece) {
+    if (piece && !this.isBlacklisted(piece.x, piece.z)) {
       if (this.state !== 'collect') this.enterState('collect')
       this.targetX = piece.x
       this.targetZ = piece.z
@@ -316,15 +352,36 @@ export class AiController {
       const hubDx = this.hubX - pose.x
       const hubDz = this.hubZ - pose.z
       const hubDistance = Math.hypot(hubDx, hubDz)
-      // Firing spot ~4.2 m from the HUB, inside the turret's scoring band.
+      const aimError = wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw)
+      const inWindow = hubDistance >= this.fireMinM && hubDistance <= this.fireMaxM
+
+      // Autonomous preloads are worth more than a perfect firing-spot approach:
+      // if the routine already sits inside its own band, it stops where it is and
+      // turns onto the HUB instead of driving to the nominal spot (and, for a
+      // dumper, instead of reversing out of range of its own opening).
+      if (this.auto && inWindow) {
+        this.setCommand({
+          forward: 0,
+          strafe: 0,
+          omega: clamp(aimError * 2.2 * this.tuning.turnScale, -1, 1),
+        })
+        this.targetDistance = 0
+        if (this.robot.heldFuel === 0) {
+          this.autoPreloadSpent = true
+          this.enterState('idle')
+          this.decisionTimer = 0
+        }
+        return
+      }
+
+      // Firing spot ~4.2 m from the HUB, inside this robot's scoring band.
       const spotX = this.hubX + (this.hubX < 0 ? 4.2 : -4.2)
       const spotDistance = Math.hypot(spotX - pose.x, this.hubZ - pose.z)
 
       // The launcher is locked outside the band, so drive back into it first.
-      if (hubDistance > 6.4 || hubDistance < 3.8 || spotDistance > 2.2) {
+      if (!inWindow || spotDistance > 2.2) {
         this.moveTo(spotX, this.hubZ, pose, this.hubX, this.hubZ)
       } else {
-        const aimError = wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw)
         this.setCommand({
           forward: 0,
           strafe: 0,
@@ -333,6 +390,7 @@ export class AiController {
         this.targetDistance = 0
       }
       if (this.robot.heldFuel === 0) {
+        this.autoPreloadSpent = true
         this.enterState('idle')
         this.decisionTimer = 0
       }
@@ -442,10 +500,12 @@ export class AiController {
     const hubDz = this.hubZ - pose.z
     const distance = Math.hypot(hubDx, hubDz)
     const error = Math.abs(wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw))
-    // The launcher only fires inside the turret's drag-corrected 3.0-8.4 m band;
-    // this window keeps a margin so a cold wheel never gets a locked trigger.
+    // The launcher only fires inside this robot's own drag-corrected band; the
+    // window keeps a margin so a cold wheel never gets a locked trigger.
     const aligned =
-      error < this.tuning.aimToleranceRad && distance > 3.5 && distance < 6.6
+      error < this.tuning.aimToleranceRad &&
+      distance >= this.fireMinM &&
+      distance <= this.fireMaxM
     const warm = (this.robot.shooterRpm ?? 1) >= 0.8
     if (aligned && warm && pose.speedMs < 1.2) {
       this.fireHold += dt
@@ -458,7 +518,7 @@ export class AiController {
   }
 
   private detectStuck(dt: number, pose: RobotPose): void {
-    if (!this.moving || this.state === 'climb' || this.targetDistance < 0.8) {
+    if (!this.moving || this.state === 'climb' || this.targetDistance < 0.45) {
       this.blockedTime = 0
       return
     }
@@ -466,9 +526,21 @@ export class AiController {
     else this.blockedTime = Math.max(0, this.blockedTime - dt * 2)
 
     if (this.blockedTime > 1.1) {
+      // Remember the piece that could not be reached (one tucked behind a
+      // DEPOT or inside an OUTPOST) so the bot does not drive back into the
+      // same wall for the rest of the match.
+      this.blacklist.push({ x: this.targetX, z: this.targetZ, until: this.clock + 6 })
+      if (this.blacklist.length > 8) this.blacklist.shift()
       this.state = 'recover'
       this.recoverRemaining = this.tuning.recoverTimeS
       this.blockedTime = 0
     }
+  }
+
+  private isBlacklisted(x: number, z: number): boolean {
+    for (const spot of this.blacklist) {
+      if (Math.hypot(spot.x - x, spot.z - z) < 0.6) return true
+    }
+    return false
   }
 }

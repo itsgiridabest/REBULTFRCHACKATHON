@@ -690,22 +690,17 @@ export class Simulation {
   }
 
   /**
-   * The launcher is locked outside your HUB's band, so a held trigger does
-   * nothing. Say why, but only once every second and a half.
+   * Only an out-of-range shot is refused now: the wheel can be throttled for a
+   * close shot and the drum keeps cycling on its own timer, so a held trigger
+   * never needs to be tapped again. Warn once every second and a half.
    */
   private reportFireLock(): void {
     const now = performance.now()
     if (now < this.fireWarnUntil) return
     const shot = this.fuel.shotStatus(this.player)
-    if (shot.zone === 'good') return
+    if (shot.zone !== 'far') return
     this.fireWarnUntil = now + 1600
-    this.notify(
-      shot.zone === 'close'
-        ? 'FIRE LOCKED — TOO CLOSE, BACK OUT OF THE HUB BAND'
-        : 'FIRE LOCKED — MOVE INSIDE YOUR HUB BAND',
-      'warn',
-      1.6,
-    )
+    this.notify('FIRE LOCKED — MOVE INSIDE YOUR HUB BAND', 'warn', 1.6)
   }
 
   private notify(text: string, tone: 'info' | 'good' | 'warn' = 'info', seconds = 2.4): void {
@@ -737,6 +732,7 @@ export class Simulation {
       robotName: this.player.spec.name,
       robotId: this.player.spec.id,
       robotRole: this.player.spec.role,
+      drivetrain: this.player.spec.drivetrain,
       hasTurret: this.player.spec.turret,
       turretDeg: Math.round((this.player.turretYaw * 180) / Math.PI),
       team: this.player.team,

@@ -222,23 +222,76 @@ export function minRange(exitSpeedMs: number, riseM: number): number {
   return simulateArc(exitSpeedMs, MAX_HOOD_RAD, riseM)?.rangeM ?? 0
 }
 
+/**
+ * Slowest exit speed whose steepest hood arc still climbs through the rise. A
+ * real flywheel can be throttled down for a close shot; below this speed the
+ * ball cannot get above the opening at all.
+ */
+export function minimumExitSpeed(riseM: number): number {
+  // At the hood limit the vertical component is speed * sin(angle), so the
+  // slowest launch that still peaks above the opening divides by sin.
+  return Math.sqrt(2 * GRAVITY * Math.max(0, riseM)) / Math.sin(MAX_HOOD_RAD)
+}
+
+export interface LaunchPlan extends LaunchSolution {
+  /** Exit speed the launcher should actually run at, in m/s. */
+  exitSpeedMs: number
+  /** True when the wheel had to be throttled below full speed to score. */
+  throttled: boolean
+}
+
+/**
+ * Pick the arc AND the wheel speed for a shot. At full speed a steep hood has a
+ * minimum range: closer than that, the descending arc sails over the opening.
+ * A driver fixes this by feathering the trigger, so the solver throttles the
+ * flywheel until the ball drops through, which means there is no dead zone in
+ * front of the HUB.
+ */
+export function solveShot(
+  maxExitSpeedMs: number,
+  distanceM: number,
+  riseM: number,
+): LaunchPlan {
+  const full = solveLaunch(maxExitSpeedMs, distanceM, riseM)
+  if (full.zone !== 'close') return { ...full, exitSpeedMs: maxExitSpeedMs, throttled: false }
+
+  const floor = Math.max(maxExitSpeedMs * 0.4, minimumExitSpeed(riseM) * 1.15)
+  for (let scale = 0.94; scale >= floor / maxExitSpeedMs; scale -= 0.03) {
+    const speed = maxExitSpeedMs * scale
+    const shot = solveLaunch(speed, distanceM, riseM)
+    if (shot.zone === 'good') return { ...shot, exitSpeedMs: speed, throttled: true }
+  }
+
+  // Inside the shortest arc the hood can make: lob it at the slowest wheel that
+  // still clears the rim. It leaves the mouth hard enough to fall through the
+  // opening, so the trigger never locks just because the HUB is close.
+  const slow = Math.max(floor, minimumExitSpeed(riseM) * 1.15)
+  const lob = solveLaunch(slow, distanceM, riseM)
+  return { ...lob, zone: 'good', exitSpeedMs: slow, throttled: true }
+}
+
 export interface ShootingBand {
   minM: number
   maxM: number
 }
 
 /**
- * Distance band a robot can score from at full flywheel speed, measured from
- * the robot centre when a muzzle offset is supplied (the HUD/painted band use
- * centre distance, while the arc itself is solved from the launcher mouth).
+ * Distance band a robot can score from, measured from the robot centre when a
+ * muzzle offset is supplied (the HUD/painted band use centre distance, while
+ * the arc itself is solved from the launcher mouth). The near edge is the
+ * shortest arc the throttled wheel can produce, not the full-speed minimum: a
+ * robot can score right up against its HUB by slowing the flywheel down.
  */
 export function shootingBand(
   exitSpeedMs: number,
   riseM: number,
   muzzleOffsetM = 0,
 ): ShootingBand {
+  const slowest = Math.max(exitSpeedMs * 0.4, minimumExitSpeed(riseM) * 1.15)
+  // The centre cannot get closer than roughly a bumper plus the muzzle, so the
+  // near edge never collapses to zero even when the lob lands on the robot.
   return {
-    minM: minRange(exitSpeedMs, riseM) + muzzleOffsetM,
+    minM: Math.max(muzzleOffsetM + 0.3, minRange(slowest, riseM) + muzzleOffsetM),
     maxM: maxRange(exitSpeedMs, riseM) + muzzleOffsetM,
   }
 }

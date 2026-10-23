@@ -182,14 +182,16 @@ export function StartScreen({
               locked. Control passes to you at TRANSITION.
             </p>
             <p className="shoot-note">
-              <strong>SHOOTING:</strong> hold F to spin the flywheel up. The launcher only fires
-              from inside the painted band around your own HUB —{' '}
+              <strong>SHOOTING:</strong> hold F to spin the flywheel up. The launcher fires
+              anywhere inside the painted band around your own HUB —{' '}
               <strong>
                 {band.minM.toFixed(1)}–{band.maxM.toFixed(1)} m
               </strong>{' '}
-              for this robot — and the hood has to be pointed at the opening. Outside the band the
-              trigger is locked; a cold wheel still falls short, and a shot too close to the HUB
-              hits its face instead of dropping in.
+              for this robot — and the hood has to be pointed at the opening. Close to the HUB the
+              wheel throttles down so the ball still drops through the opening instead of sailing
+              over it; only a shot from beyond the band is locked out. A drum dumper keeps throwing
+              four-FUEL volleys on its own cycle for as long as you hold the trigger, so you can
+              empty a 50-FUEL hopper while the swerve modules keep you lined up.
             </p>
             <p className="shoot-note staging-note">
               <strong>STAGING:</strong> 24 FUEL start in each DEPOT, 24 in each OUTPOST chute and 192

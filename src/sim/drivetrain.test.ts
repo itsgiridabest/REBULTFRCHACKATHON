@@ -108,7 +108,7 @@ describe('Drivetrain', () => {
   })
 
   it('ignores strafe input on a tank drivetrain', () => {
-    const tankSpec = getRobotSpec('dumper-tank')
+    const tankSpec = { ...spec, id: 'tank-test', name: 'Tank', drivetrain: 'tank' as const }
     const { world } = createArena()
     const body = createRobotBody(world, 0, 0, tankSpec)
     const drivetrain = new Drivetrain(body, tankSpec)
@@ -119,8 +119,7 @@ describe('Drivetrain', () => {
     const position = body.translation()
     expect(Math.abs(position.x)).toBeLessThan(0.2)
     expect(position.z).toBeGreaterThan(1)
-    expect(tankSpec.maxSpeedMs).toBeLessThan(spec.maxSpeedMs)
-    expect(tankSpec.fuelCapacity).toBeGreaterThan(spec.fuelCapacity)
+    expect(tankSpec.drivetrain).toBe('tank')
   })
 
   it('respects the angular speed limit', () => {

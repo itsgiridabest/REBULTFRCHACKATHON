@@ -1,7 +1,7 @@
 # REBUILT FIELD
 
 A browser-based single-player robotics simulator inspired by the **2026 FIRST Robotics
-Competition game, REBUILT presented by Haas**. Drive a swerve or tank robot around a
+Competition game, REBUILT presented by Haas**. Drive a swerve robot around a
 browser-scale REBUILT field, collect FUEL, score in the HUB, and finish a full match against
 the clock or an AI opponent.
  
@@ -69,7 +69,7 @@ All three are original placeholder configurations, not reproductions of any team
 | Robot | Role | Drive | Top speed | Mass | Hopper | Function |
 | --- | --- | --- | --- | --- | --- | --- |
 | Turret | TURRET | Swerve | 4.4 m/s | 64 kg | 30 FUEL | Launcher swings ±150° independently of the chassis, so it can shoot while driving; single-barrel feed ≈ 2.9 FUEL/s. |
-| Dumper | DUMPER | Tank | 4.0 m/s | 96 kg | 50 FUEL | Wide drum, no turret, throws four FUEL per drum cycle (≈ 8.9 FUEL/s) — empties the whole hopper in about six seconds, but the chassis has to aim. |
+| Dumper | DUMPER | Swerve | 4.2 m/s | 96 kg | 50 FUEL | Wide drum, no turret, throws four FUEL per drum cycle (≈ 8.9 FUEL/s) and keeps firing while the trigger is held — empties the whole hopper in about six seconds while the swerve modules keep the chassis lined up. |
 | Sprinter | CYCLER | Swerve | 5.4 m/s | 46 kg | 15 FUEL | Fastest and most agile, quickest spin-up, ≈ 4.5 FUEL/s; runs dry quickly and gets pushed. |
 
 Those capacities are the 2026 archetypes, not guesses: teams documented ~30 FUEL turret bots
@@ -77,15 +77,16 @@ Those capacities are the 2026 archetypes, not guesses: teams documented ~30 FUEL
 1710), with 80–100 only as an aspirational target. The simulator keeps the two extremes and a
 small cycler so the trade-off is playable.
 
-Tank drive ignores strafe input (A / D do nothing); Q / E still rotate the chassis. Mass is a
-real Rapier body property, so the 96 kg Dumper genuinely wins shoving matches against a 46 kg
-Sprinter.
+All three run swerve, so A / D strafe; Q / E rotate the chassis. Mass is a real Rapier body
+property, so the 96 kg Dumper genuinely wins shoving matches against a 46 kg Sprinter. (The
+drivetrain controller still models tank drive's lateral grip and turn scrub, so a tank-spec
+robot would stay holonomic-free, but the roster is swerve-only.)
 
 Shooter hardware differs too: Turret fires at 10.4 m/s with a 0.62 s spin-up and a 0.34 s feed,
 Dumper at 9.1 m/s / 0.85 s spin-up / a 0.45 s drum cycle that throws four FUEL at once, Sprinter
-at 10.3 m/s / 0.50 s / 0.22 s. A faster flywheel
-extends the far edge of the scoring band; because close shots need a steeper lob, it also raises
-the near edge. Feed rate is the other half of the trade: a dumper can empty 50 FUEL through a
+at 10.3 m/s / 0.50 s / 0.22 s. A faster flywheel extends the far edge of the scoring band; the
+near edge is set by how far the wheel can be throttled down, so every robot can score right up
+against its HUB. Feed rate is the other half of the trade: a dumper can empty 50 FUEL through a
 wide drum while a turret places ~3 per second.
 
 ## Controls
@@ -111,7 +112,7 @@ difficulty, FPS and simulation status. A 3-second field-ready countdown precedes
 The telemetry panel also carries live shooter state: flywheel percentage, solved hood angle,
 distance to your HUB, the scoring band that the *current* flywheel speed can reach, turret angle
 (or `FIXED LAUNCHER`), and an `ON TARGET` / `TURN TO HUB` alignment flag with a range verdict
-(`TOO CLOSE` / `IN RANGE` / `TOO FAR`). The hopper is shown as a fill bar because the big bots
+(`CLOSE RANGE` / `IN RANGE` / `TOO FAR`). The hopper is shown as a fill bar because the big bots
 carry 30–50 FUEL.
 
 ## Shooting model
@@ -120,8 +121,9 @@ Shots are projectiles, not homing darts:
 
 - **Roles.** A turret swings its launcher ±150° so it can shoot while driving; a fixed launcher
   (dumper, cycler) only has a ±0.18 rad hood gimbal, so the chassis must aim. A dumper trades
-  that for a 50-FUEL hopper and a four-piece drum dump every 0.45 s (≈ 8.9 FUEL/s); a turret
-  carries 30 and fires deliberately, one piece at a time.
+  that for a 50-FUEL hopper and a four-piece drum dump every 0.45 s (≈ 8.9 FUEL/s) that repeats
+  for as long as the trigger is held; a turret carries 30 and fires deliberately, one piece at a
+  time.
 - **Volley fire.** The drum dumper does not shoot a single file: one drum cycle throws four FUEL
   side by side across the drum, one ball-width apart (±0.26 m), with a small yaw and exit-speed
   spread, so the burst fans out and arrives as a spray. Each piece re-solves its own arc for its
@@ -133,15 +135,17 @@ Shots are projectiles, not homing darts:
 - **Flywheel spin-up.** Holding F ramps the flywheel to full speed over the robot's
   `shooterSpinUpS` (0.55–0.95 s). Firing a cold wheel is refused, and every shot knocks 16%
   off the wheel, so sustained fire needs a moment to recover.
-- **Fixed exit speed.** FUEL leaves at `shooterExitSpeedMs` (9.1–10.4 m/s) scaled by current
-  flywheel speed. There is no speed boost for being closer; the hood angle carries the range,
-  so the reachable band shrinks until the wheel is spun up.
+- **Throttled close shots.** FUEL leaves at `shooterExitSpeedMs` (9.1–10.4 m/s) scaled by
+  current flywheel speed. At full speed the steep hood has a minimum range: closer than that,
+  the descending ball sails over the opening. The solver feathers the wheel down instead, the
+  way a driver lets off the trigger near the HUB, so there is no dead zone in front of it. A
+  cold wheel still falls short, so the reachable band shrinks until it is spun up.
 - **Lob into the HUB.** The hood solves the *high* arc that arrives at the 1.83 m opening
   descending, because only a descending ball can fall through the 1.06 m hole. The usable band
-  depends on the flywheel: Turret 3.0–8.4 m, Dumper 2.5–6.4 m, Sprinter 3.1–8.3 m (robot centre
-  to HUB centre). Closer than that the required angle is steeper than the 80° hood, so the shot
-  hits the HUB face; further away the required arc does not exist and the ball falls short. The
-  band is painted on the carpet around each HUB and echoed by the HUD range meter.
+  runs from just outside the bumper — where the wheel is throttled right down — out to Turret
+  8.4 m, Dumper 6.4 m and Sprinter 8.3 m (robot centre to HUB centre); beyond that the required
+  arc does not exist and the ball falls short. The band is painted on the carpet around each
+  HUB and echoed by the HUD range meter.
 - **Drag is in the solution.** FUEL is a light foam ball with real air drag (0.16 s⁻¹ of linear
   damping), which costs roughly a quarter of its speed over a two second lob. The arc is
   integrated with the same step, gravity and damping the physics uses, so the solved shot lands
@@ -150,11 +154,11 @@ Shots are projectiles, not homing darts:
 - **Aim from the mouth, not the centre.** The launcher exit is 0.18–0.34 m ahead of the chassis
   centre, so the distance is measured from the muzzle; using the centre distance overshoots every
   shot by that offset.
-- **Fire lock.** The launcher only fires from inside the painted band around your own HUB. Pulling
-  the trigger outside it does nothing, the HUD reads `FIRE LOCKED`, and a short toast tells you
-  which way to move. Because the band follows the current flywheel speed, a cold wheel locks the
-  longer part of the ring too, so spin up inside the band before you shoot. This gate is a
-  simulator rule, not a REBUILT rule: real robots can fire from anywhere.
+- **Fire lock.** The only lock left is out of range: pull the trigger from beyond the painted
+  band and nothing leaves the launcher, the HUD reads `FIRE LOCKED`, and a short toast tells you
+  to move in. Close to the HUB the shot is not locked — the wheel throttles down and the ball
+  drops through — so holding F through a drive-by keeps firing. This gate is a simulator rule,
+  not a REBUILT rule: real robots can fire from anywhere.
 - **Lead while driving.** The ball inherits the launcher's velocity, so the turret aims at the HUB
   pulled back along that motion by the ball's *damped* travel time. A turret tracks the HUB in
   world space and therefore only carries the chassis translation; a fixed launcher is bolted on,
@@ -250,17 +254,19 @@ Simplifications:
   exits; missed pieces respawn in the neutral zone instead of being re-fed by human players.
 - The HUB opening is 1.06 m hexagonally; the simulator models it as a square rim of the same
   nominal size so balls can rattle in and out through real Rapier colliders.
-- AUTO is one deterministic routine (score the preload, then collect) rather than a
-  team-authored autonomous path with a chosen starting position; there is no auto selector yet,
-  and the same routine is used for every robot so the trade-off is the chassis, not the script.
+- AUTO is one deterministic routine (spend the preload from the starting position, then cycle
+  to a partial hopper load and shoot) rather than a team-authored autonomous path with a chosen
+  starting position; there is no auto selector yet, and the same routine is used for every robot
+  so the trade-off is the chassis, not the script.
 - Intake is automatic once a piece is in the front roller mouth; capacity is a robot property
   (15–50). Held pieces are stacked in layers in the open hopper cage and shown as a fill bar.
 - Firing uses the **high-arc ballistic solution** described under [Shooting model](#shooting-model).
   A turret can swing ±150°; everything else only has the ±0.18 rad hood gimbal. The FUEL
   remains a real CCD-enabled physics body that can hit the rim, robots or the field.
 - The **fire lock** (shots only leave the launcher from inside your HUB's painted band) is a
-  simulator rule. REBUILT itself lets a robot shoot from anywhere; the lock exists so the band
-  is a rule of the field instead of a suggestion.
+  simulator rule, and it only refuses out-of-range shots: up close the flywheel throttles down
+  so the ball still drops in. REBUILT itself lets a robot shoot from anywhere; the lock exists
+  so the band is a rule of the field instead of a suggestion.
 - Scoring detection uses the swept segment between two physics frames, so a fast shot cannot
   tunnel through the opening between steps. Balls that fall inside the HUB are recycled.
 - Climbing is a stationary dock in the TOWER zone, not a rung-by-rung climbing mechanism.
@@ -448,9 +454,10 @@ These were reviewed for presentation and mechanics, not copied:
     layered DEPOT piles, two elevated OUTPOST chutes, preload capped by capacity) and the
     staged layout (240 pieces, all inside the field, 24 chute pieces above the carpet, the
     neutral band holding at least 192);
-  - the ballistics module: descending high-arc solutions inside the 80° hood, the too-close /
-    out-of-range verdicts, band bracketing, drag-corrected arcs that land on the requested
-    distance, the lead travel being shorter than flight time, and the faster-flywheel case;
+  - the ballistics module: descending high-arc solutions inside the 80° hood, the close-range
+    throttle that keeps the near edge of the band open, the out-of-range verdict, band
+    bracketing, drag-corrected arcs that land on the requested distance, the lead travel being
+    shorter than flight time, and the faster-flywheel case;
   - shot accuracy end to end: four on-field firing spots across the whole turret band (3.4–7 m)
     each drop the ball within 12 cm of the HUB centre, and a shot fired while sliding at 2.5 m/s
     and spinning at 2.5 rad/s still lands inside the opening;
@@ -461,8 +468,9 @@ These were reviewed for presentation and mechanics, not copied:
     launcher while the HUB sits inside its travel;
   - the HUB pass-through: a scored piece stays visible while it falls into the HUB, then drops
     out of an exit at 0.34 m, rolls away from the HUB and restores the field count;
-  - the fire lock: too close and too far are both refused with the piece still in the hopper,
-    inside the band launches, and `insideShootingBand` agrees with the solved zone;
+  - the fire lock: an out-of-range shot is refused with the piece still in the hopper, a close
+    shot is throttled and still fires, inside the band launches, and `insideShootingBand` agrees
+    with the solved zone;
   - the roster archetypes: Turret 30 / Dumper 50 / Sprinter 15, turret vs fixed launcher and the
     dumper's higher feed rate (`volley / shotIntervalS`), plus a 50-FUEL hopper filling to
     capacity and never beyond;
@@ -473,6 +481,9 @@ These were reviewed for presentation and mechanics, not copied:
   - the autonomous period: an auto brain spends held FUEL before it goes collecting, the same
     brain outside AUTO still collects first, and an empty auto brain collects instead of
     pretending to score;
+  - a headless 20-second AUTO wired like the simulation, for all three archetypes: each routine
+    pulls the trigger and puts points on the board (a dumper fires four-piece volleys), which is
+    the regression that used to leave a dumper parked with a full hopper;
   - the HUB in match mode, wired exactly like the simulation: a piece scored in AUTO awards a
     point and an AUTO FUEL count, a piece scored into an inactive HUB awards nothing (and is
     still fed back into play), the active HUB flips every shift with a 3-second warning, and
