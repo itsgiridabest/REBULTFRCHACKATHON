@@ -42,6 +42,8 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     blueFuel: 0,
     held: 0,
     capacity: 30,
+    volley: 1,
+    autoDriving: false,
     hubActive: { red: true, blue: true },
     hubLights: {
       red: hubLightState('auto', 20, 'red', true, autoWinner),
@@ -163,6 +165,27 @@ describe('HUD and screens render', () => {
     )
     expect(locked).toContain('TOO FAR')
     expect(locked).toContain('FIRE LOCKED')
+  })
+
+  it('flags the autonomous run and a drum volley', () => {
+    const auto = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({ status: 'running', phase: 'auto', autoDriving: true, volley: 4 }),
+      }),
+    )
+    expect(auto).toContain('data-testid="auto-run"')
+    expect(auto).toContain('INPUT LOCKED')
+    expect(auto).toContain('data-testid="shot-volley"')
+    expect(auto).toContain('VOLLEY 4')
+
+    // A single-barrel launcher and a teleop phase show neither chip.
+    const teleop = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({ status: 'running', phase: 'shift1', autoDriving: false, volley: 1 }),
+      }),
+    )
+    expect(teleop).not.toContain('data-testid="auto-run"')
+    expect(teleop).not.toContain('data-testid="shot-volley"')
   })
 
   it('renders the field-ready countdown and the warning lamp state', () => {

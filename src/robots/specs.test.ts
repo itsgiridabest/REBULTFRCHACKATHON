@@ -21,10 +21,17 @@ describe('robot roster', () => {
     expect(dumper.turretHalfRangeRad).toBe(0)
     expect(AI_ROBOT_SPEC.turret).toBe(true)
 
-    // A drum dumper streams far faster than a single-barrel turret.
-    expect(1 / dumper.shotIntervalS).toBeGreaterThan(7)
-    expect(1 / turret.shotIntervalS).toBeLessThan(4)
-    expect(dumper.shotIntervalS).toBeLessThan(cycler.shotIntervalS)
+    // A drum dumper throws a burst of FUEL per cycle, so its feed rate is
+    // volley / interval and it out-feeds the single-barrel turret.
+    const feedRate = (spec: typeof turret) => spec.volley / spec.shotIntervalS
+    expect(dumper.volley).toBe(4)
+    expect(turret.volley).toBe(1)
+    expect(cycler.volley).toBe(1)
+    expect(feedRate(dumper)).toBeGreaterThan(7)
+    expect(feedRate(turret)).toBeLessThan(4)
+    // A 50-FUEL hopper still empties in about six seconds.
+    expect(dumper.fuelCapacity / feedRate(dumper)).toBeGreaterThan(4)
+    expect(dumper.fuelCapacity / feedRate(dumper)).toBeLessThan(7)
   })
 
   it('keeps the default selection and lookups valid', () => {
@@ -34,6 +41,7 @@ describe('robot roster', () => {
     for (const spec of ROBOT_SPECS) {
       expect(spec.fuelCapacity).toBeGreaterThan(0)
       expect(spec.shotIntervalS).toBeGreaterThan(0)
+      expect(spec.volley).toBeGreaterThanOrEqual(1)
       expect(spec.shooterExitSpeedMs).toBeGreaterThan(0)
       // Every launcher mouth is ahead of the chassis centre.
       expect(spec.muzzleOffsetM).toBeGreaterThan(0)

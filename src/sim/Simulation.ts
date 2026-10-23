@@ -49,7 +49,7 @@ export interface SimulationOptions {
 const START_MESSAGE: Record<GameMode, string> = {
   practice: 'PRACTICE — free run. Press F to launch FUEL into your HUB.',
   challenge: 'CHALLENGE — score 100 points before the buzzer.',
-  match: 'AUTO PERIOD — collect FUEL and score in your HUB.',
+  match: 'AUTO RUN — the routine is driving. Driver control at TRANSITION.',
 }
 
 let rapierReady: Promise<void> | null = null
@@ -73,6 +73,8 @@ export class Simulation {
   private readonly game: GameDefinition
   private readonly aiUnits: AiUnit[]
   private readonly aiWorld: AiWorld
+  /** Scripted autonomous routine that drives the player robot during AUTO. */
+  private readonly playerAuto: AiController
   private readonly towers = new Map<string, FieldElement>()
   private readonly mode: GameMode
   private readonly audio = new MatchAudio()
@@ -138,6 +140,7 @@ export class Simulation {
     this.stats = loadStats()
     this.callbacks = callbacks
     this.aiWorld = { game, match, fuel, robots }
+    this.playerAuto = new AiController(this.player, game, 'hard', { auto: true })
     for (const element of game.elements) {
       if (element.kind === 'tower' && element.team !== 'neutral') {
         this.towers.set(element.team, element)
@@ -175,23 +178,29 @@ export class Simulation {
       ? new Robot(world, sceneBundle.scene, AI_ROBOT_SPEC, 'blue', game.starts.blue)
       : null
     const aiUnits: AiUnit[] = aiRobot
-      ? [{ robot: aiRobot, brain: new AiController(aiRobot, game, difficulty) }]
+      ? [{ robot: aiRobot, brain: new AiController(aiRobot, game, difficulty, { auto: true }) }]
       : []
     const robots = aiRobot ? [player, aiRobot] : [player]
     const match = new MatchController(game, hasOpponent)
 
     let simulation: Simulation | null = null
+    // A dumper volley scores several pieces in one frame; keep one toast per beat.
+    let scoreNoticeAt = 0
     const fuel = new FuelManager(world, sceneBundle.scene, game, {
       onScore: (team) => {
         const points = match.scoreFuel(team)
         if (points > 0) {
           field.pulseHub(team)
-          simulation?.audio.play('score')
-          simulation?.notify(
-            `FUEL SCORED +${points} — ${team.toUpperCase()} ALLIANCE`,
-            'good',
-            2,
-          )
+          const now = performance.now()
+          if (now > scoreNoticeAt) {
+            scoreNoticeAt = now + 450
+            simulation?.audio.play('score')
+            simulation?.notify(
+              `FUEL SCORED +${points} — ${team.toUpperCase()} ALLIANCE`,
+              'good',
+              2,
+            )
+          }
         }
         return points
       },
@@ -322,10 +331,22 @@ export class Simulation {
       return
     }
 
-    // Flywheels spin up while the trigger is held, so a shot needs a warm wheel.
-    this.player.updateMechanism(dt, this.input.isDown('KeyF'))
-    if (this.input.isDown('KeyF') && !this.fuel.tryLaunch(this.player)) {
-      this.reportFireLock()
+    // AUTO is a real autonomous period: a scripted routine drives the player's
+    // robot and the driver controls are locked, as the rules require.
+    const autoDriving = this.match.phase === 'auto'
+    if (autoDriving) {
+      this.playerAuto.update(dt, this.aiWorld)
+      this.player.updateMechanism(dt, this.playerAuto.wantsSpin())
+      if (this.playerAuto.wantsLaunch()) {
+        this.fuel.tryLaunch(this.player)
+        this.playerAuto.clearLaunch()
+      }
+    } else {
+      // Flywheels spin up while the trigger is held, so a shot needs a warm wheel.
+      this.player.updateMechanism(dt, this.input.isDown('KeyF'))
+      if (this.input.isDown('KeyF') && !this.fuel.tryLaunch(this.player)) {
+        this.reportFireLock()
+      }
     }
 
     for (const unit of this.aiUnits) {
@@ -338,7 +359,8 @@ export class Simulation {
     }
 
     for (const robot of this.robots) {
-      if (robot === this.player) robot.setCommand(this.input.command())
+      // While the auto routine drives, the input controller does not.
+      if (robot === this.player && !autoDriving) robot.setCommand(this.input.command())
       robot.step(dt)
     }
 
@@ -385,7 +407,11 @@ export class Simulation {
     switch (this.match.phase) {
       case 'transition':
         this.audio.play('autoEnd')
-        this.notify('AUTO COMPLETE — TRANSITION SHIFT. BOTH HUBS ACTIVE.', 'info', 3)
+        this.notify(
+          'AUTO COMPLETE — DRIVER CONTROL. BOTH HUBS ACTIVE.',
+          'info',
+          3,
+        )
         break
       case 'shift1':
       case 'shift2':
@@ -449,7 +475,8 @@ export class Simulation {
       if (this.status === 'running') this.pause()
       else if (this.status === 'paused') this.resume()
     }
-    if (this.input.consume('KeyR')) this.resetRobot()
+    // A reset mid-AUTO would be a free redo of the routine, so it waits.
+    if (this.input.consume('KeyR') && this.match.phase !== 'auto') this.resetRobot()
     if (this.input.consume('Space')) this.toggleEstop()
     if (this.input.consume('KeyG')) {
       this.gridVisible = !this.gridVisible
@@ -578,6 +605,7 @@ export class Simulation {
     this.fuel.reset()
     for (const robot of this.robots) robot.reset(this.game.starts[robot.team])
     for (const unit of this.aiUnits) unit.brain.reset()
+    this.playerAuto.reset()
     this.match.reset()
     // Match preloads: FUEL staged in the hopper before the clock starts.
     const preload = Math.min(this.game.piece.preload, this.player.spec.fuelCapacity)
@@ -605,6 +633,7 @@ export class Simulation {
     }
     this.fuel.reset()
     for (const unit of this.aiUnits) unit.brain.reset()
+    this.playerAuto.reset()
     this.match.reset()
     this.introRemaining = 0
     this.lastPhase = 'none'
@@ -628,6 +657,8 @@ export class Simulation {
 
   resetRobot(withMessage = true): void {
     if (this.status === 'finished') return
+    // AUTO is a single scripted run: re-teleporting the robot would restart it.
+    if (this.match.phase === 'auto') return
     this.fuel.releaseHeld(this.player)
     this.player.reset(this.game.starts.red)
     this.updateCamera(1, true)
@@ -718,6 +749,8 @@ export class Simulation {
       blueFuel: match.fuelCounts.blue,
       held: this.player.heldFuel,
       capacity: this.player.spec.fuelCapacity,
+      volley: this.player.spec.volley,
+      autoDriving: this.match.phase === 'auto',
       hubActive: { ...match.activeHub },
       hubLights,
       autoWinner,

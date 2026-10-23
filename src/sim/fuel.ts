@@ -114,6 +114,11 @@ interface ShotSolution {
   yaw: number
   muzzleX: number
   muzzleZ: number
+  /** Distance the arc was solved for, from the mouth to the aim point. */
+  aimDistanceM: number
+  /** Velocity the ball already carries at the mouth (chassis + sweep). */
+  inheritX: number
+  inheritZ: number
 }
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
@@ -480,9 +485,11 @@ export class FuelManager {
   }
 
   /**
-   * Launch one held FUEL. Returns false when empty, cold, on cooldown, or when
-   * the robot is outside its HUB's band: shots only leave the launcher from
-   * inside the ring painted around your own HUB.
+   * Launch from the hopper. A single-barrel launcher fires one piece; a drum
+   * dumper throws its whole volley (up to `spec.volley`) per trigger, side by
+   * side with a little spread. Returns false when empty, cold, on cooldown, or
+   * when the robot is outside its HUB's band: shots only leave the launcher
+   * from inside the ring painted around your own HUB.
    */
   tryLaunch(robot: Robot): boolean {
     if ((this.launchCooldowns.get(robot) ?? 0) > 0) return false
@@ -495,15 +502,63 @@ export class FuelManager {
     const solution = this.solveLaunch(robot, pose, velocity)
     if (solution.status.zone !== 'good') return false
 
-    const ball = list.pop()
-    if (!ball) return false
+    const volley = Math.max(1, Math.min(robot.spec.volley, list.length))
+    const rise = openingRise(this.game.hub.openingHeightM)
+    const exitSpeed = solution.status.exitSpeedMs
+    for (let i = 0; i < volley; i += 1) {
+      const ball = list.pop()
+      if (!ball) break
+      // A wide drum throws several FUEL per cycle, side by side across the
+      // drum and with a little spread, so the burst fans out instead of
+      // stacking into one line. Pieces sit one ball-width apart (0.17 m) so
+      // they never spawn overlapping, and each is nudged forward a little.
+      const spread = i - (volley - 1) / 2
+      const speedScale = 1 + spread * 0.008 + (this.random() - 0.5) * 0.02
+      const yaw = solution.yaw + spread * 0.008 + (this.random() - 0.5) * 0.005
+      const lateral = spread * 0.17
+      const forward = spread * 0.02
+      const muzzleX =
+        solution.muzzleX +
+        Math.cos(solution.yaw) * lateral +
+        Math.sin(solution.yaw) * forward
+      const muzzleZ =
+        solution.muzzleZ -
+        Math.sin(solution.yaw) * lateral +
+        Math.cos(solution.yaw) * forward
+      const arc = solveLaunch(exitSpeed * speedScale, solution.aimDistanceM, rise)
+      const horizontal = exitSpeed * speedScale * Math.cos(arc.angleRad)
+      this.launchBall(robot, ball, {
+        muzzleX,
+        muzzleZ,
+        velocity: {
+          x: Math.sin(yaw) * horizontal + solution.inheritX,
+          y: exitSpeed * speedScale * Math.sin(arc.angleRad),
+          z: Math.cos(yaw) * horizontal + solution.inheritZ,
+        },
+      })
+    }
     robot.heldFuel = list.length
+    robot.consumeShot()
+    // Feed rate is a robot property: a drum dumps a volley, a turret fires
+    // one piece at a time.
+    this.launchCooldowns.set(robot, Math.max(0.08, robot.spec.shotIntervalS))
+    this.positionHeld(robot)
+    this.callbacks.onLaunch?.(robot.team)
+    return true
+  }
+
+  /** Move one piece out of the hopper and give it a launch velocity. */
+  private launchBall(
+    robot: Robot,
+    ball: FuelBall,
+    shot: { muzzleX: number; muzzleZ: number; velocity: { x: number; y: number; z: number } },
+  ): void {
+    const { muzzleX, muzzleZ, velocity } = shot
     ball.mode = 'shot'
     ball.owner = robot.team
     ball.respawnIn = 0
     ball.shotTime = 0
-    const muzzleX = solution.muzzleX
-    const muzzleZ = solution.muzzleZ
+    ball.exitTeam = null
     ball.mesh.removeFromParent()
     this.scene.add(ball.mesh)
     ball.mesh.visible = true
@@ -513,27 +568,20 @@ export class FuelManager {
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x: muzzleX, y: MUZZLE_Y, z: muzzleZ }, true)
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
-    ball.body.setLinvel(solution.velocity, true)
+    ball.body.setLinvel(velocity, true)
     // Backspin around the axis perpendicular to travel.
     const spin = 4 + this.random() * 5
     ball.body.setAngvel(
       {
-        x: solution.velocity.z * spin * 0.18,
+        x: velocity.z * spin * 0.18,
         y: this.random() * 2,
-        z: -solution.velocity.x * spin * 0.18,
+        z: -velocity.x * spin * 0.18,
       },
       true,
     )
     ball.prevX = muzzleX
     ball.prevY = MUZZLE_Y
     ball.prevZ = muzzleZ
-
-    robot.consumeShot()
-    // Feed rate is a robot property: dumpers stream, turrets fire deliberately.
-    this.launchCooldowns.set(robot, Math.max(0.08, robot.spec.shotIntervalS))
-    this.positionHeld(robot)
-    this.callbacks.onLaunch?.(robot.team)
-    return true
   }
 
   /**
@@ -571,6 +619,7 @@ export class FuelManager {
     let dirYaw = pose.yaw
     let muzzleX = pose.x
     let muzzleZ = pose.z
+    let aimDistance = 0
 
     // Velocity the ball carries at the mouth. A turret tracks the HUB in world
     // space, so only the chassis translation carries over; a fixed launcher is
@@ -609,6 +658,7 @@ export class FuelManager {
       dirYaw = aim.yaw
       muzzleX = aim.muzzleX
       muzzleZ = aim.muzzleZ
+      aimDistance = aim.distanceM
       angle = solution.angleRad
       zone = solution.zone
       robot.turretYaw = turret ? wrapAngle(dirYaw - pose.yaw) : 0
@@ -637,6 +687,9 @@ export class FuelManager {
       yaw: dirYaw,
       muzzleX,
       muzzleZ,
+      aimDistanceM: aimDistance,
+      inheritX,
+      inheritZ,
     }
   }
 

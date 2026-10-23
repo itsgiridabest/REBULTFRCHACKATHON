@@ -530,6 +530,42 @@ describe('FuelManager', () => {
     world.free()
   })
 
+  it('dumps a four-piece volley per trigger from the drum', () => {
+    const { world, scene, field, robot } = createWorld('dumper-tank')
+    const hub = REBUILT.elements.find(
+      (element) => element.kind === 'hub' && element.team === 'red',
+    )!
+    let scored = 0
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => {
+        scored += 1
+        return 1
+      },
+      onInactive: () => undefined,
+    })
+    expect(fuel.preload(robot, 12)).toBe(12)
+    robot.body.setTranslation({ x: hub.x + 4.4, y: 0.16, z: hub.z }, true)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
+      true,
+    )
+    robot.shooterRpm = 1
+
+    expect(fuel.tryLaunch(robot)).toBe(true)
+    // One drum cycle throws four pieces, not one, and then needs to recharge.
+    expect(robot.spec.volley).toBe(4)
+    expect(robot.heldFuel).toBe(12 - 4)
+    expect(fuel.tryLaunch(robot)).toBe(false)
+
+    runShot(world, fuel, robot, 240)
+    expect(scored).toBe(4)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
   it('fills a 50-FUEL dumper hopper without exceeding capacity', () => {
     const { world, scene, field, robot } = createWorld('dumper-tank')
     const fuel = new FuelManager(world, scene, REBUILT, {

@@ -8,12 +8,11 @@ the clock or an AI opponent.
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
-**Current milestone: v0.9 — fire lock and a live HUB return.** The launcher only fires from
-inside the painted band around your own HUB, and every scored piece now falls into the HUB,
-gets counted, then drops out of one of its four neutral-zone exits and rolls back onto the
-field. Built on v0.8.1's drag-corrected shooting (accurate turret lobs, shot lead while
-driving) and v0.8's turret / dumper / cycler roster. Multiplayer is not implemented; see
-[Roadmap](#roadmap).
+**Current milestone: v0.10 — a real autonomous period and a drum that dumps.** AUTO is now a
+scripted run: the robot drives itself, spends its preloads and starts collecting while driver
+input is locked, and the dumper throws a four-piece fan every drum cycle. Built on v0.9's fire
+lock and live HUB return, v0.8.1's drag-corrected shooting and v0.8's turret / dumper / cycler
+roster. Multiplayer is not implemented; see [Roadmap](#roadmap).
 
 ## Stack
 
@@ -70,7 +69,7 @@ All three are original placeholder configurations, not reproductions of any team
 | Robot | Role | Drive | Top speed | Mass | Hopper | Function |
 | --- | --- | --- | --- | --- | --- | --- |
 | Turret | TURRET | Swerve | 4.4 m/s | 64 kg | 30 FUEL | Launcher swings ±150° independently of the chassis, so it can shoot while driving; single-barrel feed ≈ 2.9 FUEL/s. |
-| Dumper | DUMPER | Tank | 4.0 m/s | 96 kg | 50 FUEL | Wide drum, no turret, streams ≈ 8.3 FUEL/s — empties the whole hopper in about six seconds, but the chassis has to aim. |
+| Dumper | DUMPER | Tank | 4.0 m/s | 96 kg | 50 FUEL | Wide drum, no turret, throws four FUEL per drum cycle (≈ 8.9 FUEL/s) — empties the whole hopper in about six seconds, but the chassis has to aim. |
 | Sprinter | CYCLER | Swerve | 5.4 m/s | 46 kg | 15 FUEL | Fastest and most agile, quickest spin-up, ≈ 4.5 FUEL/s; runs dry quickly and gets pushed. |
 
 Those capacities are the 2026 archetypes, not guesses: teams documented ~30 FUEL turret bots
@@ -83,7 +82,8 @@ real Rapier body property, so the 96 kg Dumper genuinely wins shoving matches ag
 Sprinter.
 
 Shooter hardware differs too: Turret fires at 10.4 m/s with a 0.62 s spin-up and a 0.34 s feed,
-Dumper at 9.1 m/s / 0.85 s / 0.12 s, Sprinter at 10.3 m/s / 0.50 s / 0.22 s. A faster flywheel
+Dumper at 9.1 m/s / 0.85 s spin-up / a 0.45 s drum cycle that throws four FUEL at once, Sprinter
+at 10.3 m/s / 0.50 s / 0.22 s. A faster flywheel
 extends the far edge of the scoring band; because close shots need a steeper lob, it also raises
 the near edge. Feed rate is the other half of the trade: a dumper can empty 50 FUEL through a
 wide drum while a turret places ~3 per second.
@@ -120,7 +120,14 @@ Shots are projectiles, not homing darts:
 
 - **Roles.** A turret swings its launcher ±150° so it can shoot while driving; a fixed launcher
   (dumper, cycler) only has a ±0.18 rad hood gimbal, so the chassis must aim. A dumper trades
-  that for a 50-FUEL hopper and an 8.3 FUEL/s feed; a turret carries 30 and fires deliberately.
+  that for a 50-FUEL hopper and a four-piece drum dump every 0.45 s (≈ 8.9 FUEL/s); a turret
+  carries 30 and fires deliberately, one piece at a time.
+- **Volley fire.** The drum dumper does not shoot a single file: one drum cycle throws four FUEL
+  side by side across the drum, one ball-width apart (±0.26 m), with a small yaw and exit-speed
+  spread, so the burst fans out and arrives as a spray. Each piece re-solves its own arc for its
+  own speed, so the fan still drops through the opening. A volley costs one flywheel hit and one
+  cooldown, and the hopper count is respected (`Math.min(volley, held)`) — a drum with three
+  pieces left throws three.
 - **Preloads.** Each robot starts with up to 8 FUEL staged in its hopper (the legal maximum).
   The rest is on the field. Holding F at the start of AUTO means you can score immediately.
 - **Flywheel spin-up.** Holding F ramps the flywheel to full speed over the robot's
@@ -222,8 +229,10 @@ Implemented lifecycle:
 
 0. **FIELD READY** (3 s) — pre-match countdown with the clock parked at 2:40 and both HUBs
    dark, matching the “HUB off = match ready” light state.
-1. **AUTO** (0:20) — both HUBs lit. The player may drive and score; the HUB screens show a
-   full-brightness alliance light bar.
+1. **AUTO** (0:20) — both HUBs lit, full-brightness alliance light bars. A scripted autonomous
+   routine drives both robots: it moves into its HUB band, spends the 8-FUEL preload, then goes
+   collecting. Driver input is locked (the HUD reads `AUTO RUN · INPUT LOCKED`) and R-reset is
+   disabled so the run cannot be restarted.
 2. **TRANSITION** (0:10) — both HUBs lit. A white chase runs around the HUB that will be
    inactive in SHIFT 1, exactly as the field does during the transition shift.
 3. **SHIFT 1–4** (4 × 0:25) — the alliance with more AUTO FUEL is inactive for SHIFT 1; the
@@ -241,7 +250,9 @@ Simplifications:
   exits; missed pieces respawn in the neutral zone instead of being re-fed by human players.
 - The HUB opening is 1.06 m hexagonally; the simulator models it as a square rim of the same
   nominal size so balls can rattle in and out through real Rapier colliders.
-- The player may drive during AUTO (real rules prohibit driver input during AUTO).
+- AUTO is one deterministic routine (score the preload, then collect) rather than a
+  team-authored autonomous path with a chosen starting position; there is no auto selector yet,
+  and the same routine is used for every robot so the trade-off is the chassis, not the script.
 - Intake is automatic once a piece is in the front roller mouth; capacity is a robot property
   (15–50). Held pieces are stacked in layers in the open hopper cage and shown as a fill bar.
 - Firing uses the **high-arc ballistic solution** described under [Shooting model](#shooting-model).
@@ -421,11 +432,11 @@ These were reviewed for presentation and mechanics, not copied:
   and [Turret vs Big dumper](https://www.chiefdelphi.com/t/turret-vs-big-dumper/516220): the
   30–60 range and the volume-vs-flexibility trade-off.
 
-## Testing performed (v0.9)
+## Testing performed (v0.10)
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **60 tests passed**:
+- `npm test` — **66 tests passed**:
   - formatting helpers;
   - Rapier drivetrain acceleration, top speed, braking, coasting, strafe, yaw limit, wall
     collision and tank no-strafe behaviour;
@@ -453,12 +464,22 @@ These were reviewed for presentation and mechanics, not copied:
   - the fire lock: too close and too far are both refused with the piece still in the hopper,
     inside the band launches, and `insideShootingBand` agrees with the solved zone;
   - the roster archetypes: Turret 30 / Dumper 50 / Sprinter 15, turret vs fixed launcher and the
-    dumper's higher feed rate, plus a 50-FUEL hopper filling to capacity and never beyond;
+    dumper's higher feed rate (`volley / shotIntervalS`), plus a 50-FUEL hopper filling to
+    capacity and never beyond;
+  - the drum volley: one trigger empties four FUEL from the hopper and scores all four, the
+    launcher is on cooldown afterwards, and a single-barrel launcher still fires one piece;
   - AI collection/scoring states, stuck recovery, end-game climb decision, difficulty switching
     and refusal to shoot at an inactive HUB;
+  - the autonomous period: an auto brain spends held FUEL before it goes collecting, the same
+    brain outside AUTO still collects first, and an empty auto brain collects instead of
+    pretending to score;
+  - the HUB in match mode, wired exactly like the simulation: a piece scored in AUTO awards a
+    point and an AUTO FUEL count, a piece scored into an inactive HUB awards nothing (and is
+    still fed back into play), the active HUB flips every shift with a 3-second warning, and
+    END GAME lights both;
   - server-rendered HUD, start, results, pause and loading screens (scoreboard test IDs, countdown,
-    warning lamp, match-flow explainer, role badge/turret readout and AUTO/TELEOP/TOWER
-    breakdown).
+    warning lamp, match-flow explainer, role badge/turret readout, AUTO/TELEOP/TOWER breakdown,
+    the `AUTO RUN · INPUT LOCKED` badge and the `VOLLEY 4` readout).
 
 A browser smoke test was not re-run in the environment used for v0.8. The arena geometry and
 robot meshes are exercised by the physics tests in Node (no WebGL), but the new lighting, shadows
@@ -471,7 +492,7 @@ The headless test environment uses SwiftShader (CPU rendering) and reports ~10�
 been verified on real hardware. Physically the scene is small (one or two robots, 240 sphere
 bodies, static field), so rendering is expected to be the limiting factor.
 
-## Known limitations (v0.9)
+## Known limitations (v0.10)
 
 - One AI opponent on the Turret spec; no defensive play, passing or alliance-level strategy,
   and no robot-to-robot coordination.
@@ -529,4 +550,7 @@ bodies, static field), so rendering is expected to be the limiting factor.
 - **v0.9** ✅ Fire lock: the launcher only fires from inside your HUB's painted band, with HUD and
   toast feedback. Scored FUEL now visibly falls into the HUB and drops back out of an exit onto
   the field instead of popping in.
+- **v0.10** ✅ A real autonomous period (scripted routine for both robots, driver input locked,
+  handoff at TRANSITION) and a four-piece dumper volley with a fanned spread, plus a match-mode
+  HUB test suite that proves scoring, inactive-HUB refusal and the shift light schedule.
 - **Multiplayer** after single-player is stable; architecture proposal only, not implemented.

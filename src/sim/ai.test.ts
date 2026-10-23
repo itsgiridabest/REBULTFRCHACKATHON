@@ -75,6 +75,31 @@ describe('AiController', () => {
     expect(launched).toBe(true)
   })
 
+  it('runs a scoring-first autonomous routine', () => {
+    const { robot, world } = createWorld()
+    robot.heldFuel = 4
+    // A nearer FUEL piece would send a teleop bot collecting; an auto bot spends
+    // its preloads first.
+    world.fuel.nearestPiece = () => ({ x: 1.4, z: 0 })
+    const ai = new AiController(robot, REBUILT, 'normal', { auto: true })
+    ai.update(1 / 60, world)
+    expect(ai.getState()).toBe('score')
+
+    // The same auto brain outside AUTO collects first like any teleop bot.
+    world.match.phase = 'shift1'
+    const teleop = new AiController(robot, REBUILT, 'normal', { auto: true })
+    expect(teleop.getState()).toBe('idle')
+    teleop.update(1 / 60, world)
+    expect(teleop.getState()).toBe('collect')
+
+    // An empty auto hopper has nothing to spend, so it goes collecting too.
+    world.match.phase = 'auto'
+    robot.heldFuel = 0
+    const empty = new AiController(robot, REBUILT, 'normal', { auto: true })
+    empty.update(1 / 60, world)
+    expect(empty.getState()).toBe('collect')
+  })
+
   it('enters recovery when it cannot make progress', () => {
     const { robot, world } = createWorld()
     const ai = new AiController(robot, REBUILT, 'normal')

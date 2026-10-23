@@ -106,8 +106,17 @@ interface Obstacle {
  * High-level decisions run at 4–8 Hz; steering is recomputed each fixed step
  * without allocating. No position writes, no LLM calls.
  */
+export interface AiOptions {
+  /**
+   * Autonomous run: the routine scores whatever the hopper already holds
+   * before it goes looking for more, the way a match autonomous does.
+   */
+  auto?: boolean
+}
+
 export class AiController {
   readonly robot: AiRobotLike
+  private readonly auto: boolean
   private tuning: AiTuning
   private difficulty: AiDifficulty
   private state: AiState = 'idle'
@@ -128,8 +137,14 @@ export class AiController {
   private readonly towerX: number
   private readonly towerZ: number
 
-  constructor(robot: AiRobotLike, game: GameDefinition, difficulty: AiDifficulty = 'normal') {
+  constructor(
+    robot: AiRobotLike,
+    game: GameDefinition,
+    difficulty: AiDifficulty = 'normal',
+    options: AiOptions = {},
+  ) {
     this.robot = robot
+    this.auto = options.auto ?? false
     this.difficulty = difficulty
     this.tuning = AI_TUNING[difficulty]
     const hub = game.elements.find(
@@ -228,6 +243,19 @@ export class AiController {
     const match = world.match
     const inEndgame = match.phase === 'endgame'
     const timeLeft = match.timeRemaining
+
+    // The autonomous routine spends its preloads first: scoring them is the
+    // whole point of an auto, so it does not wander off to collect instead.
+    if (
+      this.auto &&
+      match.phase === 'auto' &&
+      this.robot.heldFuel > 0 &&
+      this.state !== 'score' &&
+      this.hubActive
+    ) {
+      this.enterState('score')
+      return
+    }
 
     if (inEndgame && timeLeft < this.tuning.climbLeadS && match.canClimb(this.robot.team)) {
       this.enterState('climb')

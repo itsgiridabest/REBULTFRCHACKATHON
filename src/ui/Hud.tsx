@@ -182,8 +182,12 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
           </span>
           <span className="fps" data-testid="fps">
             {snapshot.fps} FPS
-          </span>
-          <span className="camera-chip">CAM {CAMERA_LABEL[snapshot.cameraMode]} · C</span>
+          </span>              {snapshot.autoDriving ? (
+                <span className="camera-chip is-auto" data-testid="auto-run">
+                  AUTO RUN · INPUT LOCKED
+                </span>
+              ) : null}
+              <span className="camera-chip">CAM {CAMERA_LABEL[snapshot.cameraMode]} · C</span>
           <span className={`audio-chip ${snapshot.muted ? 'is-muted' : ''}`}>
             {snapshot.muted ? 'AUDIO OFF' : 'AUDIO ON'} · M
           </span>
@@ -304,6 +308,9 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
               <span data-testid="shot-feed">
                 {snapshot.hasTurret ? `TURRET ${snapshot.turretDeg}°` : 'FIXED LAUNCHER'}
               </span>
+              {snapshot.volley > 1 ? (
+                <span data-testid="shot-volley">VOLLEY {snapshot.volley}</span>
+              ) : null}
               <span
                 className={
                   snapshot.shooter.zone === 'good' && snapshot.shooter.aligned

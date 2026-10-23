@@ -83,8 +83,12 @@ describe('MatchController', () => {
     step(match, 25)
     expect(match.activeHub.red).toBe(false)
     const beforeInactive = match.scores.red
+    const fuelBefore = match.fuelCounts.red
     expect(match.scoreFuel('red')).toBe(0)
     expect(match.scores.red).toBe(beforeInactive)
+    // An inactive HUB does not count the piece either: the HUD FUEL total is
+    // only what actually scored.
+    expect(match.fuelCounts.red).toBe(fuelBefore)
   })
 
   it('counts one tower climb per phase and values it from the definition', () => {

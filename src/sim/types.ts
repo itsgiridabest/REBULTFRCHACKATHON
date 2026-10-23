@@ -43,8 +43,10 @@ export interface RobotSpec {
   shooterSpinUpS: number
   /** FUEL exit speed at full flywheel speed (m/s). */
   shooterExitSpeedMs: number
-  /** Seconds between FUEL leaving the launcher (feed rate = 1 / this). */
+  /** Seconds between FUEL leaving the launcher (feed rate = volley / this). */
   shotIntervalS: number
+  /** FUEL thrown per trigger. A wide drum dumper dumps a burst, not one ball. */
+  volley: number
   /** True when the launcher rotates independently of the chassis. */
   turret: boolean
   /** Turret travel either side of straight ahead, in radians. */
@@ -163,6 +165,10 @@ export interface Snapshot {
   blueFuel: number
   held: number
   capacity: number
+  /** FUEL per trigger (1 for a single-barrel launcher). */
+  volley: number
+  /** True during AUTO, when the scripted autonomous routine drives the robot. */
+  autoDriving: boolean
   hubActive: HubState
   hubLights: Record<TeamId, HubLightState>
   autoWinner: TeamId

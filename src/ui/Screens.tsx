@@ -177,6 +177,11 @@ export function StartScreen({
             </div>
 
             <p className="shoot-note">
+              <strong>AUTO:</strong> the first 20 seconds are a scripted autonomous run — the robot
+              drives itself, scores its preloaded FUEL and starts collecting while driver input is
+              locked. Control passes to you at TRANSITION.
+            </p>
+            <p className="shoot-note">
               <strong>SHOOTING:</strong> hold F to spin the flywheel up. The launcher only fires
               from inside the painted band around your own HUB —{' '}
               <strong>
@@ -276,7 +281,13 @@ export function StartScreen({
                 </div>
                 <div>
                   <span>FEED RATE</span>
-                  <strong>{(1 / spec.shotIntervalS).toFixed(1)}/s</strong>
+                  <strong>
+                    {(spec.volley / spec.shotIntervalS).toFixed(1)}/s
+                  </strong>
+                </div>
+                <div>
+                  <span>VOLLEY</span>
+                  <strong>{spec.volley} FUEL</strong>
                 </div>
                 <div>
                   <span>TURRET</span>

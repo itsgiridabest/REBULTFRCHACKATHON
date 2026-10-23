@@ -528,6 +528,24 @@ button {
   background: rgba(8, 13, 18, 0.7);
 }
 
+/* AUTO RUN badge: amber, so it reads as a status rather than another camera chip. */
+.camera-chip.is-auto {
+  color: #ffd23f;
+  border-color: rgba(255, 210, 63, 0.55);
+  background: rgba(255, 210, 63, 0.12);
+  animation: auto-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes auto-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
 /* -------------------------------------------------------- countdown / toast */
 
 .countdown-overlay {
