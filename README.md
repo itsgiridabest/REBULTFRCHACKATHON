@@ -4,7 +4,7 @@ A browser-based single-player robotics simulator inspired by the **2026 FIRST Ro
 Competition game, REBUILT presented by Haas**. Drive a swerve or tank robot around a
 browser-scale REBUILT field, collect FUEL, score in the HUB, and finish a full match against
 the clock or an AI opponent.
-
+ 
 > **Unofficial fan project.** Not affiliated with FIRST. This is a gameplay approximation,
 > not a competition-accurate field or robot development environment.
 
