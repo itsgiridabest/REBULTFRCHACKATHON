@@ -1,0 +1,34 @@
+/**
+ * Units: meters, seconds, kilograms, radians.
+ * Coordinate system: y is up, +x runs down the long axis of the field toward the
+ * blue alliance wall, +z runs across the field. Field center is the origin.
+ */
+export const FIELD = {
+  /** Official REBUILT field is ~8.07 m wide by ~16.54 m long (317.7 in x 651.2 in). */
+  widthM: 8.07,
+  lengthM: 16.54,
+  wallHeightM: 0.6,
+  carpetFriction: 0.85,
+} as const
+
+export const PHYSICS = {
+  /** Fixed physics step. AI and rendering run on separate schedules. */
+  fixedStepS: 1 / 60,
+  gravity: 9.81,
+  maxSubSteps: 5,
+} as const
+
+export const ROBOT_LIMITS = {
+  massKg: 60,
+  /** Simplification: robots are constrained to planar motion. */
+  yawInertiaKgM2: 7.5,
+  linearDamping: 0.25,
+  angularDamping: 1.2,
+} as const
+
+export const CAMERA = {
+  distanceM: 6.6,
+  heightM: 4.8,
+  lookAtHeightM: 0.4,
+  smoothing: 5.5,
+} as const
