@@ -286,6 +286,72 @@ describe('HUD and screens render', () => {
     expect(markup).toContain('TOWER')
   })
 
+  it('stacks match notifications and falls back to the single legacy message', () => {
+    const stacked = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          status: 'running',
+          toasts: [
+            { id: 1, text: 'SHIFT 2 — RED HUB ACTIVE', tone: 'info' },
+            { id: 2, text: 'FUEL SCORED +1', tone: 'good' },
+          ],
+        }),
+      }),
+    )
+    expect(stacked).toContain('SHIFT 2 — RED HUB ACTIVE')
+    expect(stacked).toContain('FUEL SCORED +1')
+
+    // A snapshot from an older producer only has `message`.
+    const legacy = renderToStaticMarkup(
+      createElement(Hud, { snapshot: snapshot({ status: 'running', message: 'FIELD READY' }) }),
+    )
+    expect(legacy).toContain('FIELD READY')
+  })
+
+  it('shows the driver strip: hopper, own HUB, period clock and shooter', () => {
+    const running = snapshot({
+      status: 'running',
+      held: 12,
+      capacity: 30,
+      phase: 'shift2',
+      phaseLabel: 'SHIFT 2',
+      hubActive: { red: false, blue: true },
+      hubLights: { red: 'off', blue: 'active' },
+      timelineProgress: timelineProgress(REBUILT, 'shift2', 9, 'red'),
+    })
+    const markup = renderToStaticMarkup(createElement(Hud, { snapshot: running }))
+    expect(markup).toContain('pilot-strip')
+    expect(markup).toContain('HOPPER')
+    expect(markup).toContain('12<small>/30</small>')
+    expect(markup).toContain('YOUR HUB')
+    expect(markup).toContain('SHIFT CHANGE IN')
+    expect(markup).toContain('YOUR HUB IS DARK')
+
+    // A full hopper is flagged so the driver knows to cycle back to the HUB.
+    const full = renderToStaticMarkup(
+      createElement(Hud, { snapshot: snapshot({ status: 'running', held: 30, capacity: 30 }) }),
+    )
+    expect(full).toContain('FULL')
+    expect(full).toContain('HOPPER FULL')
+  })
+
+  it('opens the controls reference sheet', () => {
+    const closed = renderToStaticMarkup(
+      createElement(Hud, { snapshot: snapshot({ status: 'running', controlsOpen: false }) }),
+    )
+    expect(closed).not.toContain('CONTROL REFERENCE')
+
+    const open = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({ status: 'paused', controlsOpen: true }),
+        onCloseControls: noop,
+      }),
+    )
+    expect(open).toContain('CONTROL REFERENCE')
+    expect(open).toContain('data-testid="close-controls"')
+    expect(open).toContain('Emergency stop')
+  })
+
   it('renders loading and pause screens without a snapshot', () => {
     expect(renderToStaticMarkup(createElement(LoadingScreen))).toContain('SPINNING UP THE ARENA')
     expect(

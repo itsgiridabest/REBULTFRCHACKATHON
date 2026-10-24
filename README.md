@@ -278,16 +278,16 @@ simplified approximation and is **not competition-accurate**.
 | Item | Simulator value | Source |
 | --- | --- | --- |
 | Field | 16.541 m × 8.069 m (651.22 in × 317.688 in) carpet between the ALLIANCE WALLS and the long guardrails; 4.242 m (167.00 in) from each ALLIANCE WALL is the ALLIANCE ZONE line, so the NEUTRAL ZONE is the middle 334.00 in | 2026 Drawings FE-2026, Manual §5.2–5.3 |
-| Guardrails | 0.508 m clear polycarbonate in aluminium rails, with gates | §5.2 |
+| Guardrails | 0.508 m (20 in) clear polycarbonate in aluminium rails on posts, with four 0.965 m (38 in) gates (two per side) | §5.2 |
 | HUB | 1.194 m square (47.00 in), walls to 1.273 m (50.12 in), roof deck 1.515 m (59.64 in), funnel rim 1.829 m (72.00 in); scoring hexagon 1.065 m across flats (41.932 in) / 1.230 m across corners (48.42 in); four base exits facing the NEUTRAL ZONE. Centre 3.645 m (143.50 in) off the CENTER LINE and 4.626 m (182.11 in) from its ALLIANCE WALL, with its alliance-side face flush with the ALLIANCE ZONE line | GE-26300, §5.4 |
-| HUB lights | Alliance color at 100%; pulse 3 s before deactivation; white chase in TRANSITION; off when inactive | §5.4 Table 5-3 |
+| HUB lights | Four ~1.02 m (40 in) RGB bars on the top angles: alliance color at 100%; pulse 3 s *before* deactivation; white chase in TRANSITION; off when inactive. (That pre-deactivation pulse is a separate rule from the 3 s post-deactivation scoring window in §6.5.) | §5.4 Table 5-3 |
 | BUMP | 1.128 m deep (44.40 in) × 1.856 m wide (73.08 in) × 0.165 m crest (6.51 in), 0.0155 m (0.61 in) base lip and 15° alliance-colored HDPE ramps with a flat crest; two per HUB, flanking it at |z| = 1.446 m | GE-26100, §5.5 |
 | TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP at |z| = 3.284 m | GE-26200, §5.6 |
 | DEPOT | 0.686 m × 1.067 m staging bin (27.00 × 42.00 in) flat on the carpet against the ALLIANCE WALL | §5.7 |
 | TOWER | 1.194 m deep (47.00 in) × 1.251 m wide (49.25 in) × 1.988 m tall (78.25 in), rungs at 0.686 / 1.143 / 1.6 m (27 / 45 / 63 in) | §5.8 |
 | OUTPOST | 0.977 m × 1.432 m footprint (38.45 × 56.37 in), 1.985 m tall (78.13 in), 15° chute outside the ALLIANCE WALL | §5.9.2 |
-| FUEL | 0.15 m diameter, 0.215 kg orange high-vis foam sphere | §5.10.1 |
-| Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m neutral corral. Simulator: 240 total (24 / 24 / 192 incl. preloads) | §6.3.4 |
+| FUEL | 0.15 m (5.91 in) diameter, 0.215 kg yellow high-density foam sphere | §5.10.1 |
+| Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m (206 × 72 in) neutral corral split by a 2 in centre divider. Simulator: 240 total (24 / 24 / 192 incl. preloads), staged as two 96-piece halves either side of the CENTER LINE | §6.3.4 |
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
 | Audio cues | match start, buzzer, three bells, shift “power up”, steam whistle, buzzer | §5.12 Table 5-4 |
 | HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB, but assessment continues for 3 s after the HUB deactivates (processing window) | §6.5, §6.5.3 |
@@ -460,12 +460,16 @@ teams are included. Team 2910 ("Jack in the Bot") and Team 254 (The Cheesy Poofs
 affiliated with this project; their robots are not reproduced here.
 
 - **Field.** Layout and element dimensions were rebuilt from the published 2026 REBUILT
-  dimensions and the field dimension drawings (see [Research sources](#research-sources)), but
-  every mesh is generated from boxes, cylinders, wedges and extrusions. Hardware that the
-  published dimensions do not pin down — bracket detail, sponsor panels, cable runs — is
-  deliberately omitted rather than guessed from team CAD.
-- **FUEL.** A single 240-instance sphere batch; one geometry and one shared material, with the
-  orange emissive tint used for arena visibility.
+  dimensions and the field dimension drawings, and re-measured from the exported field CAD
+  (see [Research sources](#research-sources)), but every mesh is generated from boxes,
+  cylinders, wedges and extrusions. Where the manual pins a detail down it is modelled — the
+  clear six-panel HUB funnel, the four base FUEL exits, the 40 in HUB light bars, the
+  alliance-colored two-ramp BUMPs, the TOWER's 1¼ in pipe rungs, the 38 in guardrail gates and
+  the sponsor panel and match timer on the driver stations. Hardware the published dimensions do
+  not pin down — bracket detail, cable runs, gate stationing — is deliberately omitted rather
+  than guessed from team CAD.
+- **FUEL.** A single 240-instance sphere batch; one geometry and one shared material, with a
+  faint self-lit tint on the yellow foam so it stays visible in shade.
 - **Robots.** Modular low-poly models built per archetype. The white bumper numerals (254, 973,
   604) are fictional placeholders drawn at runtime onto a canvas texture, not any real team's
   number. Bumper color, three numeral faces and the LED rails carry the alliance identity.

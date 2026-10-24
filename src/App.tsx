@@ -85,6 +85,14 @@ export default function App() {
     simulationRef.current?.returnToMenu()
   }
 
+  const toggleControls = () => {
+    simulationRef.current?.toggleControls()
+  }
+
+  const closeControls = () => {
+    simulationRef.current?.toggleControls(false)
+  }
+
   const changeRobot = (next: string) => {
     if (next === robotId) return
     setRobotId(next)
@@ -111,7 +119,7 @@ export default function App() {
       <canvas ref={canvasRef} className="scene-canvas" aria-label="FRC simulation field" />
       <div className="vignette" aria-hidden="true" />
 
-      {snapshot && <Hud snapshot={snapshot} />}
+      {snapshot && <Hud snapshot={snapshot} onCloseControls={closeControls} />}
 
       {!snapshot && !error && <LoadingScreen />}
       {error && <ErrorScreen message={error} />}
@@ -127,7 +135,9 @@ export default function App() {
           onDifficulty={changeDifficulty}
         />
       )}
-      {snapshot && showPause && <PauseScreen onResume={resume} onReset={reset} />}
+      {snapshot && showPause && (
+        <PauseScreen onResume={resume} onReset={reset} onControls={toggleControls} />
+      )}
       {snapshot && showResults && (
         <ResultsScreen snapshot={snapshot} onRestart={restart} onMenu={menu} />
       )}

@@ -166,14 +166,13 @@ export class FuelManager {
     this.callbacks = callbacks
     this.hubs = game.elements.filter((element) => element.kind === 'hub')
     this.geometry = new THREE.SphereGeometry(game.piece.radiusM, 16, 12)
-    // High-vis orange foam, warm enough to read against grey carpet in a dark
-    // arena. The faint emissive keeps a piece visible in shadow without making
-    // it look like a lamp.
+    // Official FUEL is yellow foam (§5.10.1); the warm emissive tint keeps a
+    // piece visible in shadow without making it look like a lamp.
     this.material = new THREE.MeshStandardMaterial({
       color: game.piece.color,
       roughness: 0.6,
       metalness: 0.02,
-      emissive: 0x3a1c00,
+      emissive: 0x3a3000,
       emissiveIntensity: 0.4,
     })
 

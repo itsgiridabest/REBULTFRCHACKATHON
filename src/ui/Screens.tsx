@@ -11,6 +11,7 @@ const CONTROL_ROWS: Array<[string, string]> = [
   ['Q / E', 'Rotate counter-clockwise / clockwise'],
   ['F', 'Spin up the flywheel and fire'],
   ['C', 'Cycle chase / strategic / onboard / driver station'],
+  ['H', 'Controls reference sheet'],
   ['R', 'Reset to the starting line'],
   ['Space', 'Emergency stop'],
   ['Esc', 'Pause / resume'],
@@ -74,7 +75,7 @@ export function LoadingScreen() {
         <div className="spinner" />
         <p className="eyebrow">BUILDING THE FIELD</p>
         <h2>SPINNING UP THE ARENA</h2>
-        <p className="muted">Loading Rapier physics, the REBUILT field and 72 FUEL…</p>
+        <p className="muted">Loading Rapier physics, the REBUILT field and 240 FUEL…</p>
         <div className="loading-bar">
           <span />
         </div>
@@ -597,25 +598,36 @@ export function ResultsScreen({
 export function PauseScreen({
   onResume,
   onReset,
+  onControls,
 }: {
   onResume: () => void
   onReset: () => void
+  onControls?: () => void
 }) {
   return (
     <div className="screen screen-dim">
       <div className="screen-card pause-card">
         <p className="eyebrow">SIMULATION HELD</p>
         <h2>PAUSED</h2>
-        <p className="muted">Physics and the match clock are frozen. Resume to keep driving.</p>
+        <p className="muted">
+          Physics and the match clock are frozen. Resume to keep driving — the game also pauses
+          itself when the window loses focus.
+        </p>
         <div className="pause-keys">
           <span className="key">Esc</span> resume
           <span className="key">F</span> launch
+          <span className="key">H</span> controls
           <span className="key">Space</span> e-stop
         </div>
         <div className="button-row">
           <button className="btn btn-primary" onClick={onResume} type="button">
             RESUME
           </button>
+          {onControls ? (
+            <button className="btn" onClick={onControls} type="button" data-testid="pause-controls">
+              CONTROLS
+            </button>
+          ) : null}
           <button className="btn" onClick={onReset} type="button">
             RESET ROBOT
           </button>

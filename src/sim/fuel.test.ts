@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { FuelManager, stagePieces } from './fuel'
 import { Robot } from './robot'
 import { buildField } from './field'
-import { REBUILT } from '../game/rebuilt'
+import { CORRAL, REBUILT } from '../game/rebuilt'
 import { OUTPOST } from '../game/fieldSpec'
 import { getRobotSpec } from '../robots/specs'
 
@@ -571,9 +571,23 @@ describe('FuelManager', () => {
     expect(fuel.availableCount()).toBe(REBUILT.piece.count)
     const zones = REBUILT.piece.spawnZones
     expect(zones.reduce((sum, zone) => sum + zone.count, 0)).toBe(REBUILT.piece.count)
-    expect(zones.filter((zone) => zone.layers === 2)).toHaveLength(2)
     expect(zones.filter((zone) => (zone.heightM ?? 0) > 0.5)).toHaveLength(2)
     expect(REBUILT.piece.preload).toBe(8)
+
+    // The loose share is staged in the NEUTRAL-ZONE corral (§6.3.4): two halves
+    // of 96 either side of the 2 in centre divider, 72 in across and 102 in deep.
+    expect(REBUILT.piece.color).toBe(0xffd23f)
+    const corral = zones.filter((zone) => zone.count === CORRAL.countPerHalf)
+    expect(corral).toHaveLength(2)
+    expect(corral.map((zone) => Math.sign(zone.x))).toEqual([1, -1])
+    for (const half of corral) {
+      expect(Math.abs(half.x)).toBeCloseTo(CORRAL.centerXM, 6)
+      expect(half.widthM).toBeCloseTo(CORRAL.halfLengthM, 6)
+      expect(half.depthM).toBeCloseTo(CORRAL.depthM, 6)
+      // The 2 in divider gap straddles the CENTER LINE.
+      expect(Math.abs(half.x) - half.widthM / 2).toBeCloseTo(CORRAL.dividerIn * 0.0254 / 2, 6)
+    }
+    expect(corral.reduce((sum, zone) => sum + zone.count, 0)).toBe(192)
 
     expect(fuel.preload(robot, 8)).toBe(8)
     expect(robot.heldFuel).toBe(8)
@@ -663,8 +677,13 @@ describe('FuelManager', () => {
       elevated.every((point) => Math.abs(Math.abs(point.z) - Math.abs(OUTPOST.centerZM)) < 0.8),
     ).toBe(true)
 
-    // The loose share sits in the open centre corridor between the two HUBs.
-    const neutral = points.filter((point) => Math.abs(point.x) <= 2.31 && Math.abs(point.z) <= 2.81)
-    expect(neutral.length).toBeGreaterThanOrEqual(192)
+    // The loose share sits in the corral band across the CENTER LINE, inside the
+    // 206 x 72 in staging area rather than spread across the whole NEUTRAL ZONE.
+    const neutral = points.filter(
+      (point) =>
+        Math.abs(point.x) <= CORRAL.lengthIn * 0.0254 / 2 + 0.1 &&
+        Math.abs(point.z) <= CORRAL.depthM / 2 + 0.05,
+    )
+    expect(neutral).toHaveLength(192)
   })
 })

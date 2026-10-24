@@ -6,7 +6,7 @@ import {
   TRENCH_CLEAR_HEIGHT_M,
   TRENCH_CLEAR_WIDTH_M,
 } from '../game/rebuilt'
-import { HUB, ZONES } from '../game/fieldSpec'
+import { DRIVER_STATION, GUARDRAIL, HUB, MARKINGS, ZONES } from '../game/fieldSpec'
 import type { TeamId } from './types'
 import type { HubLightState } from './presentation'
 
@@ -288,7 +288,7 @@ export function buildField(
   // |x| = 167.00 in (158.60 in in from each ALLIANCE WALL), a white HUMAN
   // STARTING LINE 24 in off each wall and alliance-area boundary tape. No broad
   // alliance-colored floor zones.
-  const TAPE = 0.051
+  const TAPE = MARKINGS.tapeWidthM
   const tape = material(0xe4eaef, 1, 0.02)
   addPlane(group, tape, TAPE, game.field.widthM, 0, 0)
   for (const [team, x] of [
@@ -297,9 +297,16 @@ export function buildField(
   ] as const) {
     addPlane(group, material(TEAM_COLORS[team], 0.9, 0.05), TAPE, game.field.widthM, x, 0)
   }
-  // White HUMAN STARTING LINE, 24 in (0.61 m) off each ALLIANCE WALL.
+  // White HUMAN STARTING LINE, its near edge 24 in off each ALLIANCE WALL.
   for (const side of [-1, 1] as const) {
-    addPlane(group, tape, TAPE, game.field.widthM - 0.5, side * (halfLength - 0.61), 0)
+    addPlane(
+      group,
+      tape,
+      TAPE,
+      game.field.widthM - 0.5,
+      side * (halfLength - MARKINGS.humanStartingLineM - TAPE / 2),
+      0,
+    )
   }
   for (const [team, side] of [
     ['red', -1],
@@ -321,6 +328,25 @@ export function buildField(
     for (const z of [-halfWidth + 0.45, halfWidth - 0.45]) {
       addPlane(group, tape, 0.5, 0.04, x, z)
     }
+  }
+
+  // Carpet is laid in rolls, so the floor has seams and a darker apron outside
+  // the guardrails. Without them one giant plane reads as a video-game floor
+  // rather than an event carpet.
+  const seam = material(0x64686b, 1, 0.02)
+  for (const x of [-6.9, -3.45, 3.45, 6.9]) {
+    addPlane(group, seam, 0.022, game.field.widthM, x, 0, 0.0125)
+  }
+  for (const side of [-1, 1] as const) {
+    addPlane(
+      group,
+      material(0x4b4f52, 1, 0.02),
+      game.field.lengthM + 0.6,
+      1.15,
+      0,
+      side * (halfWidth + 0.65),
+      0.008,
+    )
   }
 
   // Development grid (1 m cells), hidden during normal play.
@@ -356,18 +382,66 @@ export function buildField(
     depthWrite: false,
     side: THREE.DoubleSide,
   })
-  // 20 in (0.508 m) clear polycarbonate between aluminium rails, on posts.
+  // 20 in (0.508 m) clear polycarbonate between aluminium rails, on posts, broken
+  // by FOUR 38 in gates (manual §5.2). Gates are closed and shielded during a
+  // match, so each one is a glazed, latched panel with a solid collider: the rails,
+  // glass and colliders are built as spans between the gate frames.
+  const gateHalf = GUARDRAIL.gateWidthM / 2
+  const railSpans: Array<[number, number]> = []
+  {
+    const openings = GUARDRAIL.gateCentersM
+      .map((gate) => [gate - gateHalf, gate + gateHalf] as [number, number])
+      .sort((a, b) => a[0] - b[0])
+    let cursor = -halfLength - 0.25
+    for (const [start, end] of openings) {
+      if (start > cursor) railSpans.push([cursor, start])
+      cursor = Math.max(cursor, end)
+    }
+    if (cursor < halfLength + 0.25) railSpans.push([cursor, halfLength + 0.25])
+  }
   for (const side of [-1, 1] as const) {
     const z = side * (halfWidth + 0.07)
-    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.056, 0.1, 0, 0.028, z)
-    addBox(group, railMaterial, game.field.lengthM + 0.5, 0.05, 0.1, 0, 0.483, z)
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(game.field.lengthM, 0.4), glassMaterial)
-    panel.position.set(0, 0.25, z)
-    group.add(panel)
-    for (let x = -halfLength; x <= halfLength + 0.01; x += 1.85) {
-      addBox(group, railMaterial, 0.055, 0.46, 0.1, x, 0.24, z)
+    for (const [start, end] of railSpans) {
+      const span = end - start
+      const mid = (start + end) / 2
+      addBox(group, railMaterial, span, 0.056, 0.1, mid, 0.028, z)
+      addBox(group, railMaterial, span, 0.05, 0.1, mid, 0.483, z)
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(span, 0.4), glassMaterial)
+      panel.position.set(mid, 0.25, z)
+      group.add(panel)
+      addCollider(span / 2, 0.35, 0.07, mid, 0.35, z, 0.4, 0.15)
+      for (let x = start + 0.5; x < end - 0.25; x += 1.85) {
+        addBox(group, railMaterial, 0.055, 0.46, 0.1, x, 0.24, z)
+      }
     }
-    addCollider(halfLength + 0.15, 0.35, 0.07, 0, 0.35, z, 0.4, 0.15)
+    for (const gateX of GUARDRAIL.gateCentersM) {
+      // Gate frame: a post at each edge, a top rail, a glazed shield and a latch.
+      for (const edge of [-1, 1] as const) {
+        addBox(group, railMaterial, 0.075, 0.55, 0.13, gateX + edge * gateHalf, 0.275, z)
+      }
+      addBox(group, railMaterial, GUARDRAIL.gateWidthM, 0.05, 0.13, gateX, 0.483, z)
+      const shield = new THREE.Mesh(
+        new THREE.PlaneGeometry(GUARDRAIL.gateWidthM - 0.07, 0.38),
+        glassMaterial,
+      )
+      shield.position.set(gateX, 0.25, z + side * 0.03)
+      group.add(shield)
+      for (const edge of [-1, 1] as const) {
+        addBox(
+          group,
+          material(0x7f8b95, 0.35, 0.7),
+          0.05,
+          0.09,
+          0.05,
+          gateX + edge * (gateHalf - 0.07),
+          0.42,
+          z + side * 0.03,
+        )
+      }
+      addBox(group, basic(0xf2c230), 0.05, 0.07, 0.03, gateX, 0.31, z + side * 0.05)
+      // Closed for the match: the barrier stays sealed across the opening.
+      addCollider(gateHalf, 0.35, 0.07, gateX, 0.35, z, 0.4, 0.15)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -400,6 +474,42 @@ export function buildField(
       // Team sign mounted on the field-facing side of the alliance wall.
       addBox(group, material(0xe8eef2, 1, 0.02), 0.04, 0.32, 1.42, x - outward * 0.09, 0.76, stationZ)
       addBox(group, material(TEAM_COLORS[team], 0.4, 0.3), 0.05, 0.05, 1.42, x - outward * 0.09, 0.95, stationZ)
+      // 6 in sponsor panel, its top 42.9 in above the carpet (§5.9.1).
+      addBox(
+        group,
+        material(0x1b232b, 0.8, 0.15),
+        0.05,
+        DRIVER_STATION.sponsorPanelM,
+        1.72,
+        x - outward * 0.1,
+        DRIVER_STATION.sponsorTopM - DRIVER_STATION.sponsorPanelM / 2,
+        stationZ,
+      )
+      addBox(
+        group,
+        material(TEAM_COLORS[team], 0.5, 0.3),
+        0.012,
+        0.03,
+        1.6,
+        x - outward * 0.128,
+        DRIVER_STATION.sponsorTopM - 0.05,
+        stationZ,
+      )
+      // Driver Station 2 (the centre one) carries the match timer.
+      if (stationZ === -0.95) {
+        addBox(group, material(0x05080a, 1, 0.05), 0.03, 0.24, 0.46, sx - outward * 0.04, 1.72, stationZ)
+        const timer = addBox(
+          group,
+          basic(0xffb347),
+          0.014,
+          0.16,
+          0.36,
+          sx - outward * 0.058,
+          1.72,
+          stationZ,
+        )
+        timer.castShadow = false
+      }
       // LED stack: two alliance robot-status lights above an amber E-stop.
       for (const [index, color] of [
         [0, TEAM_COLORS[team]],
@@ -552,20 +662,43 @@ export function buildField(
     // The six-panel funnel: 41.932 in across flats at the 72.00 in rim, tapering
     // to the 30 x 27 in throat. A six-segment cylinder puts a flat on +-z, which
     // is how the CAD has it oriented.
+    // Clear polycarbonate, not a dark cone: the interior and the six-panel
+    // construction read through it from the chase camera.
     const funnel = new THREE.Mesh(
       new THREE.CylinderGeometry(rimCircum, throatCircum, rimH - funnelBase, 6, 1, true),
       new THREE.MeshStandardMaterial({
-        color: 0x1a222a,
-        roughness: 0.85,
-        metalness: 0.15,
+        color: 0xdcecf6,
+        roughness: 0.1,
+        metalness: 0.06,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.22,
+        depthWrite: false,
         side: THREE.DoubleSide,
       }),
     )
     funnel.position.set(el.x, (funnelBase + rimH) / 2, el.z)
     funnel.castShadow = false
     group.add(funnel)
+
+    // Aluminium edge extrusion at each of the six panel joints, so the clear
+    // funnel still reads as six panels rather than a glass cone.
+    const edgeMaterial = material(0x9aa7b2, 0.35, 0.75)
+    const slant = new THREE.Vector3()
+    const upAxis = new THREE.Vector3(0, 1, 0)
+    for (let i = 0; i < 6; i += 1) {
+      const phi = Math.PI / 6 + (i * Math.PI) / 3
+      const baseX = el.x + Math.cos(phi) * throatCircum
+      const baseZ = el.z + Math.sin(phi) * throatCircum
+      const topX = el.x + Math.cos(phi) * rimCircum
+      const topZ = el.z + Math.sin(phi) * rimCircum
+      slant.set(topX - baseX, rimH - funnelBase, topZ - baseZ)
+      const length = slant.length()
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(0.026, length, 0.026), edgeMaterial)
+      edge.position.set((baseX + topX) / 2, (funnelBase + rimH) / 2, (baseZ + topZ) / 2)
+      edge.quaternion.setFromUnitVectors(upAxis, slant.normalize())
+      edge.castShadow = false
+      group.add(edge)
+    }
 
     // Hexagonal rim band, so the opening reads from the chase camera.
     const rimBand = new THREE.Mesh(
@@ -665,6 +798,25 @@ export function buildField(
       }
     }
 
+    // The four FUEL exits are at the BASE of the HUB on the NEUTRAL-ZONE face
+    // (manual §5.4), where `fuel.ts` drops a processed piece back onto the carpet
+    // at y = 0.34 m: a dark mouth with an amber lamp along its top edge.
+    const exitFaceX = el.x + towardNeutral * (w / 2 + 0.008)
+    for (const offset of [-0.42, -0.14, 0.14, 0.42]) {
+      addBox(group, material(0x05080a, 1, 0.05), 0.016, 0.22, 0.3, exitFaceX, 0.2, el.z + offset)
+      const lamp = addBox(
+        group,
+        basic(0xffc62e),
+        0.012,
+        0.035,
+        0.24,
+        exitFaceX + towardNeutral * 0.004,
+        0.13,
+        el.z + offset,
+      )
+      lamp.castShadow = false
+    }
+
     // AprilTags: two per face, as on the real HUB.
     const tagWhite = material(0xf4f7f8, 0.9, 0)
     const tagBlack = material(0x0b0f12, 0.9, 0)
@@ -695,11 +847,13 @@ export function buildField(
     const bars: THREE.MeshBasicMaterial[] = []
     const glows: THREE.SpriteMaterial[] = []
     const barHeight = wallH + 0.035
+    // Four ~40 in bars on the top angles, centred on their faces (§5.4).
+    const barLength = HUB.lightBarM
     const barPositions: [number, number, number, number, number, number][] = [
-      [w + 0.04, 0.05, 0.07, 0, barHeight, -d / 2 - 0.035],
-      [w + 0.04, 0.05, 0.07, 0, barHeight, d / 2 + 0.035],
-      [0.07, 0.05, d + 0.04, -w / 2 - 0.035, barHeight, 0],
-      [0.07, 0.05, d + 0.04, w / 2 + 0.035, barHeight, 0],
+      [barLength, 0.05, 0.07, 0, barHeight, -d / 2 - 0.035],
+      [barLength, 0.05, 0.07, 0, barHeight, d / 2 + 0.035],
+      [0.07, 0.05, barLength, -w / 2 - 0.035, barHeight, 0],
+      [0.07, 0.05, barLength, w / 2 + 0.035, barHeight, 0],
     ]
     for (const [bw, bh, bd, ox, oy, oz] of barPositions) {
       const barMaterial = new THREE.MeshBasicMaterial({ color: TEAM_COLORS[team] })
@@ -770,7 +924,10 @@ export function buildField(
     const metal = material(0x4d5862, 0.4, 0.65)
     const towardField = el.x < 0 ? 1 : -1
 
+    // 39 x 45.18 in powder-coated floor plate with an alliance-colored edge.
     addBox(group, material(0x3a444e, 0.45, 0.55), 0.99, 0.05, 1.148, el.x, 0.03, el.z)
+    addBox(group, trim, 0.99, 0.014, 0.045, el.x, 0.062, el.z - 0.552)
+    addBox(group, trim, 0.99, 0.014, 0.045, el.x, 0.062, el.z + 0.552)
     addCollider(0.495, 0.05, 0.574, el.x, 0.05, el.z, 0.6, 0.1)
 
     for (const dz of [-0.41, 0.41]) {
@@ -782,7 +939,8 @@ export function buildField(
       led.castShadow = false
     }
     for (const y of [0.686, 1.143, 1.6]) {
-      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.9, 10), trim)
+      // 1¼ in Schedule 40 pipe: 1.66 in outside diameter (0.021 m radius).
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.9, 10), trim)
       rung.rotation.x = Math.PI / 2
       rung.position.set(el.x, y, el.z)
       rung.castShadow = true
@@ -866,6 +1024,8 @@ export function buildField(
         el.z,
       )
     }
+    // Seam where the two 22.20 in HDPE ramps meet at the crest.
+    addBox(group, material(0x1d262d, 0.85, 0.1), 0.022, 0.012, width - 0.05, el.x, height, el.z)
 
     // Convex hull of the exact profile, so a robot rides the 15° ramps instead of
     // hitting a wall, and FUEL rolls off the crest the same way it does live.

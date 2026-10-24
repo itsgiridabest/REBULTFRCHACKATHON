@@ -1,4 +1,4 @@
-import type { HubLightState } from '../sim/presentation'
+import { hubStatusLabel, type HubLightState } from '../sim/presentation'
 import type { CameraMode, ShotStatus, Snapshot, TeamId } from '../sim/types'
 import { formatSpeed } from '../lib/format'
 
@@ -38,11 +38,56 @@ const CAMERA_LABEL: Record<CameraMode, string> = {
   driver: 'DRIVER STN',
 }
 
-const LIGHT_LABEL: Record<HubLightState, string> = {
-  active: 'ACTIVE',
-  warning: 'CLOSING',
-  chase: 'SHIFT 1 OFF',
-  off: 'OFF',
+
+/** Every shortcut the simulation listens for, in one reference sheet. */
+const CONTROL_ROWS: Array<[string, string]> = [
+  ['W / S', 'Drive forward / reverse'],
+  ['A / D', 'Strafe left / right'],
+  ['Q / E', 'Rotate the chassis'],
+  ['F', 'Spin the flywheel and launch FUEL'],
+  ['C', 'Chase / strategic / onboard / driver station camera'],
+  ['H', 'This controls sheet'],
+  ['R', 'Reset to the starting line'],
+  ['Space', 'Emergency stop'],
+  ['G', 'Development grid'],
+  ['M', 'Arena audio'],
+  ['Esc', 'Pause, or close this sheet'],
+]
+
+function clockLabel(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds))
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`
+}
+
+/**
+ * The one line a driver needs next to the clock: how long is left in the current
+ * period and what happens when it ends.
+ */
+function periodCountdown(snapshot: Snapshot): { label: string; value: string } {
+  const segment = snapshot.timeline[snapshot.timelineProgress.segmentIndex]
+  if (!segment) return { label: '', value: '' }
+  const remaining = segment.seconds - snapshot.timelineProgress.elapsed
+  const value = clockLabel(remaining)
+  switch (segment.kind) {
+    case 'auto':
+      return { label: 'TELEOP IN', value }
+    case 'transition':
+      return { label: 'SHIFT 1 IN', value }
+    case 'shift':
+      return { label: 'SHIFT CHANGE IN', value }
+    case 'endgame':
+      return { label: 'MATCH ENDS IN', value }
+    default:
+      return { label: 'CLOCK', value }
+  }
+}
+
+function shooterReadout(shooter: ShotStatus): string {
+  if (shooter.zone === 'far') return 'FIRE LOCKED · OUT OF RANGE'
+  if (shooter.rpm < 0.8) return `SPIN UP ${Math.round(shooter.rpm * 100)}%`
+  return shooter.aligned
+    ? `${Math.round(shooter.rpm * 100)}% · ON TARGET`
+    : `TURN TO HUB · ${Math.round(shooter.rpm * 100)}%`
 }
 
 function HubLamp({
@@ -64,7 +109,7 @@ function HubLamp({
     <div className={`hub-lamp hub-${team} lamp-${state} ${active ? 'is-active' : ''}`}>
       <span className="hub-lamp-dot" aria-hidden="true" />
       <span className="hub-lamp-team">{team.toUpperCase()} HUB</span>
-      <span className="hub-lamp-state">{LIGHT_LABEL[state]}</span>
+      <span className="hub-lamp-state">{hubStatusLabel(state)}</span>
       <span className="hub-lamp-meta">
         {fuel} FUEL · {tower} TOWER · {score} PTS
       </span>
@@ -72,11 +117,40 @@ function HubLamp({
   )
 }
 
-export function Hud({ snapshot }: { snapshot: Snapshot }) {
+export function Hud({
+  snapshot,
+  onCloseControls,
+}: {
+  snapshot: Snapshot
+  onCloseControls?: () => void
+}) {
   const currentSegment = snapshot.timelineProgress.segmentIndex
   const redActive = snapshot.hubActive.red
   const blueActive = snapshot.hubActive.blue
   const countdown = snapshot.introRemaining > 0 ? Math.ceil(snapshot.introRemaining) : 0
+  const myHub = snapshot.team
+  const myHubActive = snapshot.hubActive[myHub]
+  const myHubState = hubStatusLabel(snapshot.hubLights[myHub])
+  const full = snapshot.held >= snapshot.capacity
+  const period = periodCountdown(snapshot)
+  const shooterReady = snapshot.shooter.zone === 'good' && snapshot.shooter.aligned
+  // Only nag during a live match: before the countdown ends both HUBs are off.
+  const live = snapshot.status === 'running' && snapshot.introRemaining === 0
+  const hint = !live
+    ? ''
+    : !myHubActive
+      ? 'YOUR HUB IS DARK — HOLD FUEL UNTIL THE SHIFT FLIPS'
+      : snapshot.shooter.zone === 'far' && snapshot.held > 0
+        ? 'FIRE LOCKED — DRIVE INSIDE THE PAINTED BAND'
+        : full
+          ? 'HOPPER FULL — LINE UP ON YOUR HUB'
+          : ''
+  const toasts =
+    snapshot.toasts && snapshot.toasts.length > 0
+      ? snapshot.toasts
+      : snapshot.message
+        ? [{ id: 0, text: snapshot.message, tone: snapshot.messageTone }]
+        : []
 
   return (
     <div className="hud">
@@ -179,7 +253,11 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
           <span className={statusClass(snapshot)} data-testid="status">
             {statusLabel(snapshot)}
           </span>
-          <span className="fps" data-testid="fps">
+          <span
+            className={`fps quality-${snapshot.quality ?? 0}`}
+            data-testid="fps"
+            title={`Graphics level ${(snapshot.quality ?? 0) + 1} of 3`}
+          >
             {snapshot.fps} FPS
           </span>              {snapshot.autoDriving ? (
                 <span className="camera-chip is-auto" data-testid="auto-run">
@@ -205,15 +283,85 @@ export function Hud({ snapshot }: { snapshot: Snapshot }) {
         </div>
       ) : null}
 
-      <div className="toast-slot">
-        {snapshot.message ? (
-          <div className={`toast toast-${snapshot.messageTone}`}>{snapshot.message}</div>
-        ) : null}
+      <div className="toast-slot" aria-live="polite">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast toast-${toast.tone}`}>
+            {toast.text}
+          </div>
+        ))}
       </div>
+
+      {/* The four things a driver should never have to hunt for. */}
+      <div className="pilot-strip" aria-label="Driver readout">
+        <div className={`pilot-cell hopper ${full ? 'is-full' : ''}`}>
+          <span className="pilot-label">HOPPER</span>
+          <div
+            className="hopper-meter"
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={snapshot.capacity}
+            aria-valuenow={snapshot.held}
+            aria-label="FUEL in hopper"
+          >
+            <div
+              className="hopper-fill"
+              style={{ width: `${Math.round((snapshot.held / Math.max(1, snapshot.capacity)) * 100)}%` }}
+            />
+          </div>
+          <strong className="pilot-value">
+            {snapshot.held}
+            <small>/{snapshot.capacity}</small>
+          </strong>
+          {full ? <span className="pilot-flag">FULL</span> : null}
+        </div>
+        <div className={`pilot-cell your-hub ${myHubActive ? 'is-active' : 'is-dark'}`}>
+          <span className="pilot-label">YOUR HUB</span>
+          <strong className="pilot-value">{myHubState}</strong>
+        </div>
+        <div className="pilot-cell period">
+          <span className="pilot-label">{period.label}</span>
+          <strong className="pilot-value">{period.value}</strong>
+        </div>
+        <div className={`pilot-cell shooter ${shooterReady ? 'is-ready' : ''}`}>
+          <span className="pilot-label">SHOOTER</span>
+          <strong className="pilot-value">{shooterReadout(snapshot.shooter)}</strong>
+        </div>
+        {hint ? <p className="pilot-hint">{hint}</p> : null}
+      </div>
+
+      {snapshot.controlsOpen ? (
+        <div className="controls-overlay" role="dialog" aria-label="Controls reference">
+          <div className="controls-card">
+            <header>
+              <span className="eyebrow">CONTROL REFERENCE</span>
+              <button
+                type="button"
+                className="btn btn-ghost controls-close"
+                onClick={onCloseControls}
+                data-testid="close-controls"
+              >
+                CLOSE <span className="key">ESC</span>
+              </button>
+            </header>
+            <dl className="controls-overlay-grid">
+              {CONTROL_ROWS.map(([key, action]) => (
+                <div className="controls-overlay-row" key={key}>
+                  <dt className="key">{key}</dt>
+                  <dd>{action}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="controls-footnote">
+              AUTO locks driver input for the first 20 seconds; control returns at TRANSITION.
+              The match keeps running while this sheet is open.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <footer className="hud-bottom">
         <section className="panel controls-panel" aria-label="Controls">
-          <h2>CONTROLS</h2>
+          <h2>CONTROLS · H</h2>
           <div className="control-grid">
             <span className="key">W / S</span>
             <span>Drive</span>

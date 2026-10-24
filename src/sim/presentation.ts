@@ -5,6 +5,38 @@ import type { MatchPhase, TeamId } from './types'
 /** HUB light states from the 2026 REBUILT arena rules (Table 5-3). */
 export type HubLightState = 'off' | 'active' | 'warning' | 'chase'
 
+/**
+ * Seconds of deactivation warning the HUB lights show, from Table 5-3: the lit
+ * HUB pulses for the last 3 seconds before it goes dark.
+ *
+ * This is a *different* rule from `SCORING.deactivationGraceS` (§6.5), which is
+ * the 3 s after deactivation during which a FUEL that crosses the rim is still
+ * assessed. They happen to be the same length; they are not the same thing, and
+ * keeping them separate stops a change to one from silently moving the other.
+ */
+export const DEACTIVATION_WARNING_S = 3
+
+/**
+ * Short driver-facing label for a HUB light state.
+ *
+ * One vocabulary for the whole app: the HUD chip, the HUB legend and any toast
+ * read this, so a light state can never be described two different ways.
+ * 'warning' is 'CLOSING' because that is what a driver has to act on, and
+ * 'chase' names the rule (this HUB is the one that will be dark in Shift 1).
+ */
+export function hubStatusLabel(state: HubLightState): string {
+  switch (state) {
+    case 'active':
+      return 'ACTIVE'
+    case 'warning':
+      return 'CLOSING'
+    case 'chase':
+      return 'SHIFT 1 OFF'
+    default:
+      return 'OFF'
+  }
+}
+
 export type SegmentKind = 'auto' | 'transition' | 'shift' | 'endgame'
 
 export interface TimelineSegment {
@@ -163,10 +195,11 @@ export function timelineFor(
 }
 
 /**
- * HUB lights, following the published light table:
- * active is the alliance color at full brightness, deactivation warning pulses
- * for the last 3 seconds, the transition shift shows an alliance-color white
- * chase on the HUB that will be inactive in Shift 1, and an inactive HUB is off.
+ * HUB lights, following the published light table (Table 5-3):
+ * active is the alliance color at full brightness, the deactivation warning
+ * pulses for the last `DEACTIVATION_WARNING_S` seconds, the transition shift
+ * shows an alliance-color and white chase on the HUB that will be inactive in
+ * Shift 1, and an inactive HUB is off.
  */
 export function hubLightState(
   phase: MatchPhase,
@@ -179,11 +212,36 @@ export function hubLightState(
   if (phase === 'transition') return team === autoWinner ? 'chase' : 'active'
   if (!active) return 'off'
   if (phase === 'auto' || phase === 'endgame') return 'active'
-  // Shifts alternate, so the lit HUB deactivates at the next shift boundary and
-  // warns for the processing window the manual allows after deactivation.
-  // END GAME lights both HUBs, so Shift 4 has no deactivation warning.
-  if (phase !== 'shift4' && timeRemaining <= SCORING.deactivationGraceS) return 'warning'
+  // Shifts alternate, so the lit HUB goes dark at the next shift boundary and
+  // pulses for the warning window before it does (Table 5-3). END GAME lights
+  // both HUBs, so Shift 4 has no deactivation warning.
+  if (phase !== 'shift4' && timeRemaining <= DEACTIVATION_WARNING_S) return 'warning'
   return 'active'
+}
+
+export interface UpcomingSegment {
+  /** The segment that starts when the current one ends. */
+  segment: TimelineSegment
+  /** Seconds left in the current segment, i.e. until that one starts. */
+  secondsUntil: number
+}
+
+/**
+ * The next match segment, for the HUD's "WHAT'S NEXT" readout. Returns null in
+ * END GAME and after the match, where nothing follows.
+ */
+export function nextTimelineSegment(
+  game: GameDefinition,
+  phase: MatchPhase,
+  timeRemaining: number,
+  autoWinner: TeamId = 'red',
+): UpcomingSegment | null {
+  const segments = timelineFor(game, autoWinner)
+  const index = segments.findIndex((segment) => segment.id === phase)
+  if (index < 0) return null
+  const next = segments[index + 1]
+  if (!next) return null
+  return { segment: next, secondsUntil: Math.max(0, timeRemaining) }
 }
 
 export interface TimelineProgress {

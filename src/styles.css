@@ -620,8 +620,10 @@ button {
 .toast-slot {
   flex: 1;
   display: flex;
-  justify-content: center;
-  align-items: flex-start;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 5px;
   padding-top: 4px;
 }
 
@@ -658,6 +660,251 @@ button {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* --------------------------------------------------------- driver readout */
+
+.pilot-strip {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(118px, 0.8fr) minmax(118px, 0.8fr) minmax(190px, 1.4fr);
+  align-items: center;
+  gap: 2px 0;
+  align-self: center;
+  width: min(780px, 100%);
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  backdrop-filter: blur(13px);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+}
+
+.pilot-cell {
+  display: grid;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  padding: 0 10px;
+  border-left: 1px solid var(--line);
+}
+
+.pilot-cell:first-child {
+  border-left: 0;
+  padding-left: 2px;
+}
+
+.pilot-cell.hopper {
+  grid-template-columns: 1fr auto auto;
+}
+
+.pilot-cell.hopper .pilot-label {
+  grid-column: 1 / -1;
+}
+
+.pilot-cell.hopper .hopper-meter {
+  grid-column: 1;
+}
+
+.pilot-cell.hopper .pilot-value {
+  grid-column: 2;
+  justify-self: end;
+}
+
+.pilot-cell.hopper .pilot-flag {
+  grid-column: 3;
+}
+
+.pilot-cell:not(.hopper) {
+  grid-template-columns: 1fr;
+}
+
+.pilot-label {
+  font-family: var(--mono);
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pilot-value {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pilot-value small {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.hopper-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.hopper-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #b98d17, var(--yellow));
+  transition: width 0.12s linear;
+}
+
+.pilot-cell.hopper.is-full .hopper-fill {
+  background: linear-gradient(90deg, #d9a51f, var(--green));
+  box-shadow: 0 0 10px rgba(69, 224, 139, 0.4);
+}
+
+.pilot-flag {
+  justify-self: end;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.16em;
+  padding: 1px 5px;
+  border: 1px solid rgba(69, 224, 139, 0.4);
+  border-radius: 3px;
+  color: var(--green);
+}
+
+.pilot-cell.your-hub.is-active .pilot-value {
+  color: var(--red);
+}
+
+.pilot-cell.your-hub.is-dark .pilot-value {
+  color: var(--dim);
+}
+
+.pilot-cell.period .pilot-value {
+  color: var(--yellow);
+}
+
+.pilot-cell.shooter.is-ready .pilot-value {
+  color: var(--green);
+}
+
+.pilot-hint {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--yellow);
+  text-align: center;
+}
+
+.fps.quality-1 {
+  color: var(--yellow);
+}
+
+.fps.quality-2 {
+  color: #ff9f6b;
+}
+
+/* ------------------------------------------------------- controls overlay */
+
+.controls-overlay {
+  position: absolute;
+  inset: 0;
+  /* Above the start/pause/results cards (z-index 10): it is opened from the
+     pause menu, and Esc closes it back to that menu. */
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 8, 12, 0.62);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  animation: overlay-in 0.18s ease-out;
+}
+
+.controls-card {
+  width: min(620px, 100%);
+  max-height: min(78vh, 640px);
+  overflow: auto;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel-solid);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+}
+
+.controls-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.controls-overlay-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 18px;
+  margin: 0;
+}
+
+.controls-overlay-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.controls-overlay-row dd {
+  margin: 0;
+  font-size: 10.5px;
+  color: #a9bccb;
+}
+
+.controls-footnote {
+  margin: 14px 0 0;
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+
+/* Scoped above the generic .btn so the sheet's close control stays compact. */
+.controls-card .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+
+.controls-card .btn-ghost:hover {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -2130,6 +2377,21 @@ h1 {
     order: 2;
   }
 
+  .pilot-strip {
+    width: 100%;
+    grid-template-columns: 1fr 1fr;
+    row-gap: 6px;
+  }
+
+  .pilot-cell:nth-child(3) {
+    border-left: 0;
+    padding-left: 2px;
+  }
+
+  .pilot-cell {
+    padding: 0 8px;
+  }
+
   .start-grid {
     grid-template-columns: 1fr;
   }
@@ -2245,6 +2507,22 @@ h1 {
 
   .hub-lamp-meta {
     display: none;
+  }
+
+  .pilot-cell.shooter {
+    grid-column: 1 / -1;
+    border-left: 0;
+    padding-left: 2px;
+    border-top: 1px solid var(--line);
+    padding-top: 5px;
+  }
+
+  .controls-overlay-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .controls-overlay {
+    padding: 12px;
   }
 }
 

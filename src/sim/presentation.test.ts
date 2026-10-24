@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { REBUILT } from '../game/rebuilt'
 import {
+  DEACTIVATION_WARNING_S,
   hubLightState,
+  hubStatusLabel,
+  nextTimelineSegment,
   phaseSignLabel,
   scoreBreakdown,
   shiftSchedule,
@@ -45,6 +48,35 @@ describe('presentation rules', () => {
     expect(hubLightState('shift4', 2.4, 'blue', true, 'red')).toBe('active')
     expect(hubLightState('endgame', 2.4, 'red', true, 'red')).toBe('active')
     expect(hubLightState('complete', 0, 'red', true, 'red')).toBe('off')
+  })
+
+  it('warns before deactivation without changing the scoring window', () => {
+    // Table 5-3: the lit HUB pulses for 3 s BEFORE it goes dark...
+    expect(DEACTIVATION_WARNING_S).toBe(3)
+    expect(hubLightState('shift2', 3, 'red', true, 'red')).toBe('warning')
+    expect(hubLightState('shift2', 3.1, 'red', true, 'red')).toBe('active')
+    // ...which is a separate rule from §6.5's 3 s assessment AFTER deactivation:
+    // the lights are already off in the grace window.
+    expect(hubLightState('shift1', 25, 'red', false, 'red')).toBe('off')
+  })
+
+  it('names each HUB light state for the HUD legend', () => {
+    expect(hubStatusLabel('active')).toBe('ACTIVE')
+    expect(hubStatusLabel('warning')).toBe('CLOSING')
+    expect(hubStatusLabel('chase')).toBe('SHIFT 1 OFF')
+    expect(hubStatusLabel('off')).toBe('OFF')
+  })
+
+  it('knows which segment starts next and how long is left', () => {
+    const next = nextTimelineSegment(REBUILT, 'auto', 12.5, 'red')
+    expect(next?.segment.id).toBe('transition')
+    expect(next?.secondsUntil).toBeCloseTo(12.5, 6)
+    expect(nextTimelineSegment(REBUILT, 'transition', 4, 'red')?.segment.id).toBe('shift1')
+    expect(nextTimelineSegment(REBUILT, 'shift4', 9, 'red')?.segment.id).toBe('endgame')
+    // Nothing follows END GAME, and a match that has not started has no next.
+    expect(nextTimelineSegment(REBUILT, 'endgame', 9, 'red')).toBeNull()
+    expect(nextTimelineSegment(REBUILT, 'complete', 0, 'red')).toBeNull()
+    expect(nextTimelineSegment(REBUILT, 'none', 0, 'red')).toBeNull()
   })
 
   it('reports progress through the match and the current segment', () => {

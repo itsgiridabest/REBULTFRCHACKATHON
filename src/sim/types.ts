@@ -186,6 +186,15 @@ export interface Snapshot {
   modeLabel: string
   message: string
   messageTone: 'info' | 'good' | 'warn'
+  /**
+   * Stacked match notifications, oldest first (at most three). `message` stays
+   * the newest one for consumers that only want a single line.
+   */
+  toasts?: Array<{ id: number; text: string; tone: 'info' | 'good' | 'warn' }>
+  /** True while the controls sheet is open (H, or the pause menu). */
+  controlsOpen?: boolean
+  /** Adaptive graphics level: 0 high, 1 medium (lower pixel ratio), 2 low. */
+  quality?: number
   outcome: MatchOutcome
   aiCount: number
   difficulty: string

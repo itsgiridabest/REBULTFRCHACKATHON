@@ -13,7 +13,7 @@ import {
   TRENCH_SIZE_M,
   TRENCH_Z_M,
 } from '../game/rebuilt'
-import { ZONES } from '../game/fieldSpec'
+import { DRIVER_STATION, GUARDRAIL, MARKINGS, ZONES } from '../game/fieldSpec'
 import { buildField } from './field'
 import { FuelManager } from './fuel'
 import { Robot } from './robot'
@@ -88,6 +88,29 @@ describe('field geometry matches the official CAD and drawings', () => {
     const bumpOuter = BUMP_Z_M + BUMP_SIZE_M[2] / 2
     expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2).toBeGreaterThanOrEqual(bumpOuter)
     expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2 - bumpOuter).toBeLessThan(0.1)
+  })
+
+  it('gates the guardrails and marks the carpet in 2 in tape', () => {
+    // 20 in of clear polycarbonate, broken by four 38 in gates (§5.2).
+    expect(GUARDRAIL.heightM).toBeCloseTo(0.508, 3)
+    expect(GUARDRAIL.gateWidthM).toBeCloseTo(0.9652, 3)
+    expect(GUARDRAIL.gateCentersM).toHaveLength(4)
+    for (const gate of GUARDRAIL.gateCentersM) {
+      expect(Math.abs(gate)).toBeLessThan(REBUILT.field.lengthM / 2)
+      // Each gate clears the HUB/TRENCH envelope at |x| = 3.05 .. 4.24 m, so a
+      // gate never opens into a portal or the HUB's own footprint.
+      expect(Math.abs(gate) < 3.0 || Math.abs(gate) > 4.3).toBe(true)
+    }
+
+    // Every field line is 2 in gaffer tape; the HUMAN STARTING LINE sits 24 in
+    // off the ALLIANCE WALL (§5.3).
+    expect(MARKINGS.tapeWidthM).toBeCloseTo(0.0508, 4)
+    expect(MARKINGS.humanStartingLineM).toBeCloseTo(0.6096, 4)
+
+    // Driver station: 36.8 in base, 42 in clear panel, sponsor panel top 42.9 in.
+    expect(DRIVER_STATION.baseM).toBeCloseTo(0.9347, 3)
+    expect(DRIVER_STATION.panelM).toBeCloseTo(1.0668, 3)
+    expect(DRIVER_STATION.sponsorTopM).toBeCloseTo(1.0897, 3)
   })
 })
 

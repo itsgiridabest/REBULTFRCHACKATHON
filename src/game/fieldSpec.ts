@@ -44,6 +44,57 @@ export const PLAY_SURFACE = {
 } as const
 
 /**
+ * GUARDRAIL (manual §5.2): 20 in of clear polycarbonate between aluminium top and
+ * bottom rails along both long sides, with FOUR gates for robot access. Each gate
+ * is a 38 in open pass-through; gates are closed and shielded during a match.
+ *
+ * The gate centres sit clear of the HUB and TRENCH envelope (x = 3.05 .. 4.24 m on
+ * both halves), so a gate never opens into a portal or the HUB.
+ */
+export const GUARDRAIL = {
+  heightIn: 20.0,
+  heightM: inches(20.0), // 0.5080
+  gateWidthIn: 38.0,
+  gateWidthM: inches(38.0), // 0.9652
+  /** Field-frame x of the four gate centres, two per long side. */
+  gateCentersM: [-6.6, -1.0, 1.0, 6.6] as const,
+} as const
+
+/**
+ * Field markings (manual §5.3): every line is 2 in gaffer tape, never paint.
+ *
+ * The visible lines are a white CENTER LINE across the field, the alliance-colored
+ * ROBOT STARTING LINE at 158.60 in in from each ALLIANCE WALL (the ALLIANCE ZONE
+ * boundary), and a white HUMAN STARTING LINE whose near edge is 24 in off the
+ * wall's bottom square tube.
+ */
+export const MARKINGS = {
+  tapeWidthIn: 2.0,
+  tapeWidthM: inches(2.0), // 0.0508
+  humanStartingLineIn: 24.0,
+  humanStartingLineM: inches(24.0), // 0.6096
+} as const
+
+/**
+ * DRIVER STATION (manual §5.9.1): a 36.8 in diamond-plate base, a 42 in clear
+ * upper panel and a top rail, three per ALLIANCE WALL. A 6 in sponsor panel sits
+ * with its top 42.9 in above the carpet, and Driver Station 2 carries the match
+ * timer.
+ */
+export const DRIVER_STATION = {
+  baseIn: 36.8,
+  baseM: inches(36.8), // 0.9347
+  panelIn: 42.0,
+  panelM: inches(42.0), // 1.0668
+  widthIn: 69.0,
+  widthM: inches(69.0), // 1.7526
+  sponsorPanelIn: 6.0,
+  sponsorPanelM: inches(6.0), // 0.1524
+  sponsorTopIn: 42.9,
+  sponsorTopM: inches(42.9), // 1.0897
+} as const
+
+/**
  * ALLIANCE ZONE: from the ALLIANCE WALL to the ALLIANCE ZONE tape, 158.60 in
  * (manual §5.3). The CAD puts 2 in alliance tape centred on |x| = 167.00 in,
  * i.e. 158.61 in in from the 325.61 in wall. Everything inside that line is
@@ -99,6 +150,9 @@ export const HUB = {
   throatM: [inches(30.0), inches(27.0)] as const,
   tagHeightIn: 44.25,
   tagHeightM: inches(44.25), // 1.1240
+  /** Four ~40 in RGB light bars sit on the HUB's top angles (§5.4). */
+  lightBarIn: 40.0,
+  lightBarM: inches(40.0), // 1.0160
   exitHeightIn: 52.0,
   exitHeightM: inches(52.0),
   /** Distance from the ALLIANCE WALL to the HUB centre. */

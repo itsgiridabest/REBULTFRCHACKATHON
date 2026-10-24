@@ -60,6 +60,32 @@ export const TRENCH_CLEAR_HEIGHT_M = TRENCH.clearHeightM
 /** |z| of each TRENCH centre: 96.50 .. 162.10 in, outboard of the BUMP. */
 export const TRENCH_Z_M = TRENCH.centerZM
 
+const INCH_M = 0.0254
+
+/**
+ * NEUTRAL-ZONE FUEL corral (manual §6.3.4).
+ *
+ * At match start the loose FUEL is corralled in an approximately 206 in x 72 in
+ * area centred on the CENTER LINE and split by a 2 in divider that is lifted
+ * before the match, so roughly half of it sits on each side of the line. The
+ * 206 in runs along the long axis: that fills the open corridor between the two
+ * HUB/BUMP barriers (which reach in to |x| = 120 in) with a little clearance, and
+ * leaves the whole outer width of the NEUTRAL ZONE open for robots to cycle.
+ */
+export const CORRAL = {
+  lengthIn: 206.0,
+  widthIn: 72.0,
+  dividerIn: 2.0,
+  /** One half's extent along x: (206 - 2) / 2 = 102.00 in (2.5908 m). */
+  halfLengthM: ((206.0 - 2.0) / 2) * INCH_M,
+  /** Extent of the corral across the field: 72.00 in (1.8288 m). */
+  depthM: 72.0 * INCH_M,
+  /** |x| of each half's centre: 1.00 + 102 / 2 = 52.00 in (1.3208 m). */
+  centerXM: (1.0 + (206.0 - 2.0) / 4) * INCH_M,
+  /** Pieces per half; the two halves together stage the 192 loose FUEL. */
+  countPerHalf: 96,
+} as const
+
 function mirrored(
   id: string,
   kind: FieldElement['kind'],
@@ -136,28 +162,34 @@ export const REBUILT: GameDefinition = {
     massKg: 0.215,
     // The real field stages 504 FUEL: 24 in each of the 2 DEPOTS, 24 in each of
     // the 2 OUTPOST chutes, up to 8 preloaded per robot and the rest loose in the
-    // NEUTRAL ZONE. This sim stages 240 so a browser can run it, but the ratios
-    // and the positions are the real ones: 24 DEPOT, 24 chute, 192 neutral (16 of
-    // which are preloaded). The NEUTRAL ZONE is 334 in deep and full width, so
-    // the loose FUEL is spread across it rather than stacked in a small corral.
+    // NEUTRAL ZONE corral. This sim stages 240 so a browser can run it, but the
+    // ratios and the positions are the real ones: 24 DEPOT, 24 chute and 192 in
+    // the corral (16 of which are preloaded).
     count: 240,
     // 8 FUEL per robot is the maximum a drive team may preload (up to 48 total).
     preload: 8,
-    // FUEL is a high-visibility orange foam sphere so it reads on gray carpet.
-    color: 0xffa62b,
+    // Official FUEL is a high-visibility YELLOW foam sphere (§5.10.1), warm enough
+    // to read against gray carpet in a dark arena.
+    color: 0xffd23f,
     spawnZones: [
-      // NEUTRAL ZONE: |x| <= 167.00 in, |z| <= 158.84 in. The two HUBs and their
-      // BUMPs and TRENCHes form a barrier wall at |x| = 121..167 in, so the loose
-      // share is laid out in the open centre corridor between them: 4.6 m along
-      // the long axis and 5.6 m across, three pieces deep, at roughly the density
-      // a real field crew stages by hand.
+      // NEUTRAL ZONE corral (§6.3.4): two mirrored halves of the 206 x 72 in
+      // staging area, separated by the 2 in centre divider. Each half is 102 in
+      // (2.5908 m) along x and 72 in (1.8288 m) across, staged two pieces deep.
       {
-        x: 0,
+        x: CORRAL.centerXM,
         z: 0,
-        widthM: 4.6,
-        depthM: 5.6,
-        count: 192,
-        layers: 3,
+        widthM: CORRAL.halfLengthM,
+        depthM: CORRAL.depthM,
+        count: CORRAL.countPerHalf,
+        layers: 2,
+      },
+      {
+        x: -CORRAL.centerXM,
+        z: 0,
+        widthM: CORRAL.halfLengthM,
+        depthM: CORRAL.depthM,
+        count: CORRAL.countPerHalf,
+        layers: 2,
       },
       // 24 FUEL per DEPOT (12 per alliance), piled inside the steel barrier.
       { x: -DEPOT.centerXM, z: DEPOT.centerZM, widthM: 0.6, depthM: 1.0, count: 12, layers: 2 },

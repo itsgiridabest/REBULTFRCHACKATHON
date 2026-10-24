@@ -5,13 +5,21 @@ export interface SceneBundle {
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
   resize: (width: number, height: number) => void
+  /** 0 = full quality, 1 = reduced pixel ratio, 2 = also no shadows. */
+  setQuality: (level: QualityLevel) => void
+  getQuality: () => QualityLevel
   dispose: () => void
 }
+
+/** Adaptive graphics levels, stepped by the frame loop when it cannot hold 50 fps. */
+export type QualityLevel = 0 | 1 | 2
 
 const ARENA_BACKGROUND = 0x05080b
 /** Field is ~16.54 x 8.07 m; fog starts beyond the stands so carpet stays clean. */
 const FOG_NEAR = 26
 const FOG_FAR = 62
+
+const SIZE_SCRATCH = new THREE.Vector2()
 
 export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   const renderer = new THREE.WebGLRenderer({
@@ -21,8 +29,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
   })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.setSize(canvas.clientWidth || 1, canvas.clientHeight || 1, false)
+  let quality: QualityLevel = 0
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  // ACES keeps the carpet from clipping while holding orange FUEL and the
+  // ACES keeps the carpet from clipping while holding yellow FUEL and the
   // alliance red/blue bumpers at a saturated, readable hue.
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.18
@@ -89,9 +98,46 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
     scene.add(pool)
   }
 
+  /**
+   * Resolution and shadow budget. Dropping the pixel ratio is the cheapest large
+   * win on a laptop GPU; the shadow cascade is the next step because a 2048 map
+   * with a filtered 4-light setup is the other expensive part of the frame.
+   */
+  const pixelRatioFor = (level: QualityLevel): number => {
+    const device = window.devicePixelRatio || 1
+    if (level === 0) return Math.min(device, 2)
+    if (level === 1) return Math.min(device, 1.5)
+    return 1
+  }
+
+  const applyPixelRatio = () => {
+    renderer.setPixelRatio(pixelRatioFor(quality))
+    const size = renderer.getSize(SIZE_SCRATCH)
+    renderer.setSize(size.x, size.y, false)
+  }
+
+  const setQuality = (level: QualityLevel) => {
+    if (level === quality) return
+    quality = level
+    applyPixelRatio()
+    const shadowsOn = level < 2
+    if (renderer.shadowMap.enabled !== shadowsOn) {
+      renderer.shadowMap.enabled = shadowsOn
+      renderer.shadowMap.needsUpdate = true
+    }
+    if (!shadowsOn) return
+    const mapSize = level === 0 ? 2048 : 1024
+    if (key.shadow.mapSize.x !== mapSize) {
+      key.shadow.mapSize.set(mapSize, mapSize)
+      key.shadow.map?.dispose()
+      key.shadow.map = null
+      key.shadow.needsUpdate = true
+    }
+  }
+
   const resize = (width: number, height: number) => {
     if (width === 0 || height === 0) return
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.setPixelRatio(pixelRatioFor(quality))
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
@@ -108,5 +154,13 @@ export function createScene(canvas: HTMLCanvasElement): SceneBundle {
     renderer.dispose()
   }
 
-  return { renderer, scene, camera, resize, dispose }
+  return {
+    renderer,
+    scene,
+    camera,
+    resize,
+    setQuality,
+    getQuality: () => quality,
+    dispose,
+  }
 }

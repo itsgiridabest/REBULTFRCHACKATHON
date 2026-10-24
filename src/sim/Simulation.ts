@@ -8,7 +8,7 @@ import { formatClock, formatHeading } from '../lib/format'
 import { CAMERA, FIELD, PHYSICS } from './config'
 import { openingRise, shootingBand } from './ballistics'
 import { buildField, type FieldBuild } from './field'
-import { createScene, type SceneBundle } from './scene'
+import { createScene, type QualityLevel, type SceneBundle } from './scene'
 import { InputController } from './input'
 import { Robot } from './robot'
 import { FuelManager } from './fuel'
@@ -38,6 +38,14 @@ import {
 interface AiUnit {
   robot: Robot
   brain: AiController
+}
+
+/** One stacked match notification, newest last once it reaches the HUD. */
+interface ToastEntry {
+  id: number
+  text: string
+  tone: 'info' | 'good' | 'warn'
+  until: number
 }
 
 export interface SimulationOptions {
@@ -110,6 +118,20 @@ export class Simulation {
     until: 0,
   }
   private fireWarnUntil = 0
+  private controlsOpen = false
+  private readonly toasts: ToastEntry[] = []
+  private toastSeq = 0
+  /** Adaptive graphics: rolling frame-rate evidence plus a settle delay. */
+  private qualityLevel: QualityLevel = 0
+  private qualityHold = 0
+  private lowFpsTime = 0
+  private highFpsTime = 0
+  /** Decaying camera kick after a score; never applied on the still cameras. */
+  private cameraShake = 0
+  private readonly reduceMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
   private readonly lookAt = new THREE.Vector3()
   private readonly desiredCamera = new THREE.Vector3()
   private readonly desiredLookAt = new THREE.Vector3()
@@ -192,6 +214,10 @@ export class Simulation {
         const points = match.scoreFuel(team)
         if (points > 0) {
           field.pulseHub(team)
+          // Only shake the camera for the player's own scores: the opponent's
+          // HUB pulsing is feedback enough, and shaking on their points reads as
+          // a bug on the chase camera.
+          if (team === match.playerTeam) simulation?.pulseCamera(0.55)
           const now = performance.now()
           if (now > scoreNoticeAt) {
             scoreNoticeAt = now + 450
@@ -240,6 +266,7 @@ export class Simulation {
 
   private attach(canvas: HTMLCanvasElement): void {
     this.input.attach()
+    window.addEventListener('blur', this.onWindowBlur)
     const resizeObserver = new ResizeObserver(() => {
       const parent = canvas.parentElement
       if (!parent) return
@@ -262,13 +289,21 @@ export class Simulation {
     if (document.hidden && this.status === 'running') this.pause()
   }
 
+  /** Losing window focus mid-match pauses instead of driving the robot blind. */
+  private readonly onWindowBlur = () => {
+    if (this.status === 'running') this.pause()
+  }
+
   private readonly frame = (now: number) => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.frame)
 
     const rawDelta = (now - this.lastTimeMs) / 1000
     this.lastTimeMs = now
-    const delta = Math.min(0.1, Math.max(0, rawDelta))
+    // A tab switch, a breakpoint or a shader compile shows up as a huge delta.
+    // Cap it at three fixed steps: a 0.4 s leap would teleport the robot through
+    // a wall, and chasing the backlog only deepens the hitch.
+    const delta = Math.min(0.05, Math.max(0, rawDelta))
     this.elapsed += delta
     this.handleActions()
 
@@ -280,7 +315,11 @@ export class Simulation {
         this.accumulator -= PHYSICS.fixedStepS
         steps += 1
       }
-      if (steps === PHYSICS.maxSubSteps) this.accumulator = 0
+      // Never bank more than a few steps of debt. This is what turns one slow
+      // frame into a permanent spiral of slower frames.
+      if (this.accumulator > PHYSICS.fixedStepS * 3) {
+        this.accumulator = PHYSICS.fixedStepS * 3
+      }
     }
 
     // Hood pitch follows the solved shot so the mechanism matches the physics.
@@ -300,6 +339,7 @@ export class Simulation {
       this.fpsAccumulator = 0
       this.fpsFrames = 0
     }
+    this.adaptQuality(delta)
 
     this.snapshotAccumulator += delta
     if (this.snapshotAccumulator >= 0.1) {
@@ -419,8 +459,13 @@ export class Simulation {
       case 'shift3':
       case 'shift4': {
         const active = hub.red ? 'RED' : 'BLUE'
+        const dark = hub.red ? 'BLUE' : 'RED'
         this.audio.play('shift')
-        this.notify(`${this.match.phaseLabel()} — ${active} HUB ACTIVE`, 'info', 2.6)
+        this.notify(
+          `${this.match.phaseLabel()} — ${active} HUB ACTIVE, ${dark} DARK`,
+          'info',
+          2.6,
+        )
         break
       }
       case 'endgame':
@@ -472,8 +517,12 @@ export class Simulation {
   }
 
   private handleActions(): void {
+    if (this.input.consume('KeyH')) this.toggleControls()
     if (this.input.consume('Escape')) {
-      if (this.status === 'running') this.pause()
+      // Esc closes the controls sheet first, so it can never trap the player, and
+      // otherwise keeps its pause/resume job.
+      if (this.controlsOpen) this.toggleControls(false)
+      else if (this.status === 'running') this.pause()
       else if (this.status === 'paused') this.resume()
     }
     // A reset mid-AUTO would be a free redo of the routine, so it waits.
@@ -497,6 +546,7 @@ export class Simulation {
     const modes = Simulation.CAMERA_MODES
     const index = modes.indexOf(this.cameraMode)
     this.cameraMode = modes[(index + 1) % modes.length] ?? 'chase'
+    this.cameraShake = 0
     this.updateCamera(1, true)
     this.notify(`${Simulation.CAMERA_LABELS[this.cameraMode]} — C to cycle`, 'info', 2)
   }
@@ -576,14 +626,41 @@ export class Simulation {
       camera.updateProjectionMatrix()
       this.cameraInitialized = true
     } else {
+      // An exponential lerp is critically damped: it closes on the target without
+      // the overshoot a spring adds, so the chase view never wobbles behind the
+      // robot on a hard stop.
       const alpha = 1 - Math.exp(-smoothing * delta)
-      camera.position.lerp(this.desiredCamera, alpha)
-      this.lookAt.lerp(this.desiredLookAt, alpha)
+      const jump = camera.position.distanceTo(this.desiredCamera)
+      if (jump > 6) {
+        // A teleport (reset, match start, camera change) would otherwise sweep
+        // the eye across the whole arena, so snap to the new rig instead.
+        camera.position.copy(this.desiredCamera)
+        this.lookAt.copy(this.desiredLookAt)
+      } else {
+        camera.position.lerp(this.desiredCamera, alpha)
+        this.lookAt.lerp(this.desiredLookAt, alpha)
+      }
       const fovAlpha = 1 - Math.exp(-7 * delta)
       const nextFov = camera.fov + (desiredFov - camera.fov) * fovAlpha
       if (Math.abs(nextFov - camera.fov) > 0.005) {
         camera.fov = nextFov
         camera.updateProjectionMatrix()
+      }
+      // Keep the eye above the carpet even mid-transition, so a low preset can
+      // never clip through the deck.
+      camera.position.y = Math.max(0.55, camera.position.y)
+      // A scored FUEL gives the driving views a short kick; the strategic and
+      // driver-station cameras stay perfectly still so the field reads.
+      if (
+        this.cameraShake > 0 &&
+        (this.cameraMode === 'chase' || this.cameraMode === 'onboard')
+      ) {
+        this.cameraShake = Math.max(0, this.cameraShake - delta * 2.4)
+        const amplitude = this.cameraShake * 0.05
+        const phase = this.elapsed * 52
+        camera.position.x += Math.sin(phase * 1.7) * amplitude
+        camera.position.y += Math.cos(phase * 2.3) * amplitude * 0.6
+        camera.position.z += Math.sin(phase * 1.1 + 1.7) * amplitude
       }
     }
     // A straight-down view has no useful screen-up axis, so lay the field's long
@@ -645,6 +722,8 @@ export class Simulation {
     this.introRemaining = 3
     this.lastPhase = 'none'
     this.status = 'running'
+    this.cameraShake = 0
+    this.controlsOpen = false
     this.syncHubLights(true)
     this.updateCamera(1, true)
     this.audio.play('countdown')
@@ -733,14 +812,86 @@ export class Simulation {
     this.notify('FIRE LOCKED — MOVE INSIDE YOUR HUB BAND', 'warn', 1.6)
   }
 
+  /**
+   * Push a notification. Toasts stack (newest last, at most three) and expire on
+   * their own, so a burst of scored volleys and a shift warning can coexist
+   * instead of overwriting each other. `message` keeps the latest one for any
+   * older consumer.
+   */
   private notify(text: string, tone: 'info' | 'good' | 'warn' = 'info', seconds = 2.4): void {
-    this.message = { text, tone, until: performance.now() + seconds * 1000 }
+    const until = performance.now() + seconds * 1000
+    this.message = { text, tone, until }
+    this.toasts.push({ id: (this.toastSeq += 1), text, tone, until })
+    while (this.toasts.length > 3) this.toasts.shift()
     this.emit()
+  }
+
+  /** Open or close the controls sheet (H, or the pause menu button). */
+  toggleControls(open = !this.controlsOpen): void {
+    this.controlsOpen = open
+    this.emit()
+  }
+
+  /**
+   * Kick the chase camera after a score. Skipped when the player asked for
+   * reduced motion, and never applied to the strategic/driver views.
+   */
+  private pulseCamera(strength: number): void {
+    if (this.reduceMotion) return
+    this.cameraShake = Math.min(1, Math.max(this.cameraShake, strength))
+  }
+
+  /**
+   * Adaptive graphics: hold the frame rate rather than the resolution. Steps down
+   * one level after 2.5 s under 50 fps and back up after 6 s over 58 fps, with a
+   * short settle window so it cannot oscillate between two levels.
+   */
+  private adaptQuality(dt: number): void {
+    if (this.qualityHold > 0) {
+      this.qualityHold = Math.max(0, this.qualityHold - dt)
+      return
+    }
+    if (this.fps < 50) {
+      this.lowFpsTime += dt
+      this.highFpsTime = 0
+    } else if (this.fps > 58) {
+      this.highFpsTime += dt
+      this.lowFpsTime = 0
+    } else {
+      this.lowFpsTime = 0
+      this.highFpsTime = 0
+    }
+    if (this.lowFpsTime > 2.5 && this.qualityLevel < 2) {
+      this.applyQuality((this.qualityLevel + 1) as QualityLevel)
+    } else if (this.highFpsTime > 6 && this.qualityLevel > 0) {
+      this.applyQuality((this.qualityLevel - 1) as QualityLevel)
+    }
+  }
+
+  private applyQuality(level: QualityLevel): void {
+    this.qualityLevel = level
+    this.sceneBundle.setQuality(level)
+    this.qualityHold = 3
+    this.lowFpsTime = 0
+    this.highFpsTime = 0
+    this.notify(
+      level === 2
+        ? 'GRAPHICS LOWERED — SHADOWS OFF TO HOLD FRAME RATE'
+        : level === 1
+          ? 'GRAPHICS LOWERED TO HOLD FRAME RATE'
+          : 'GRAPHICS RESTORED',
+      'info',
+      2,
+    )
   }
 
   private emit(): void {
     if (this.disposed) return
-    if (this.message.until !== 0 && performance.now() > this.message.until) {
+    const now = performance.now()
+    for (let i = this.toasts.length - 1; i >= 0; i -= 1) {
+      if (this.toasts[i]!.until <= now) this.toasts.splice(i, 1)
+    }
+    if (this.message.until !== 0 && now > this.message.until) {
       this.message = { text: '', tone: 'info', until: 0 }
     }
     const pose = this.player.getPose()
@@ -814,6 +965,13 @@ export class Simulation {
       autoFuel: { ...match.autoFuel },
       towerPoints: { ...match.towerPoints },
       opponentPresent: match.hasOpponent,
+      toasts: this.toasts.map((toast) => ({
+        id: toast.id,
+        text: toast.text,
+        tone: toast.tone,
+      })),
+      controlsOpen: this.controlsOpen,
+      quality: this.qualityLevel,
       stats: { ...this.stats },
     }
     this.callbacks.onSnapshot(snapshot)
@@ -844,6 +1002,7 @@ export class Simulation {
     this.disposed = true
     cancelAnimationFrame(this.raf)
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    window.removeEventListener('blur', this.onWindowBlur)
     this.resizeObserver?.disconnect()
     this.input.detach()
     this.fuel.dispose()
