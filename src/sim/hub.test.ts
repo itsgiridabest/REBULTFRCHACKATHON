@@ -101,9 +101,11 @@ describe('HUB scoring in match mode', () => {
     const { world, scene, field, robot } = createHubWorld()
     const match = new MatchController(REBUILT)
     match.start()
-    // Blue wins AUTO, so the red HUB is dark in SHIFT 2.
+    // Blue wins AUTO, so the red HUB is dark in SHIFT 2. Step past the manual's
+    // 3 s post-deactivation processing window (§6.5) so the lights and the
+    // scorer agree that the HUB is inactive.
     match.scoreFuel('blue')
-    stepMatch(match, 20 + 10 + 25)
+    stepMatch(match, 20 + 10 + 25 + 4)
     expect(match.phase).toBe('shift2')
     expect(match.activeHub.red).toBe(false)
 

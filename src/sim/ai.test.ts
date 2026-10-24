@@ -6,6 +6,7 @@ import { REBUILT } from '../game/rebuilt'
 import type { DriveCommand, RobotSpec, TeamId } from './types'
 import type { RobotPose } from './robot'
 import { getRobotSpec } from '../robots/specs'
+import { ZONES } from '../game/fieldSpec'
 
 class FakeRobot implements AiRobotLike {
   readonly team: TeamId = 'blue'
@@ -22,6 +23,33 @@ class FakeRobot implements AiRobotLike {
   setCommand(command: DriveCommand): void {
     this.command = command
   }
+}
+
+/**
+ * Move the fake chassis the way the drivetrain would: field-frame velocity from
+ * the command, a 4 m/s top speed and the commanded turn rate. Tests that only
+ * care about the state machine never call this, so the robot stays put and the
+ * stuck detector still gets its frozen-pose scenario.
+ */
+function integrate(robot: FakeRobot, dt: number): void {
+  const { forward, strafe, omega } = robot.command
+  const speed = 4
+  const vx = (Math.sin(robot.pose.yaw) * forward + Math.cos(robot.pose.yaw) * strafe) * speed
+  const vz = (Math.cos(robot.pose.yaw) * forward - Math.sin(robot.pose.yaw) * strafe) * speed
+  robot.pose = {
+    x: robot.pose.x + vx * dt,
+    z: robot.pose.z + vz * dt,
+    yaw: robot.pose.yaw + omega * 2.5 * dt,
+    speedMs: Math.hypot(vx, vz),
+  }
+}
+
+function blueHubElement() {
+  const hub = REBUILT.elements.find(
+    (element) => element.kind === 'hub' && element.team === 'blue',
+  )
+  if (!hub) throw new Error('REBUILT has no blue HUB')
+  return hub
 }
 
 function createWorld() {
@@ -60,13 +88,16 @@ describe('AiController', () => {
     expect(Math.abs(robot.command.forward) + Math.abs(robot.command.strafe)).toBeGreaterThan(0.1)
   })
 
-  it('heads to the hub and queues a shot when full', () => {
+  it('heads to a legal firing spot in its own ALLIANCE ZONE when full', () => {
     const { robot, world } = createWorld()
+    const blueHub = blueHubElement()
     robot.heldFuel = robot.fuelCapacity
-    robot.pose = { x: 0.5, z: 0, yaw: Math.PI / 2, speedMs: 0 }
+    // 3.0 m out from the HUB on the blue side: |x| > 4.2418 m, so the bumpers
+    // are inside the ALLIANCE ZONE (G407) and the robot faces back at the rim.
+    robot.pose = { x: blueHub.x + 3.0, z: 0, yaw: -Math.PI / 2, speedMs: 0 }
     const ai = new AiController(robot, REBUILT, 'normal')
     let launched = false
-    for (let i = 0; i < 120; i += 1) {
+    for (let i = 0; i < 180; i += 1) {
       ai.update(1 / 60, world)
       if (ai.wantsLaunch()) {
         launched = true
@@ -77,17 +108,71 @@ describe('AiController', () => {
     expect(launched).toBe(true)
   })
 
-  it('fires a dumper from its own 3 m firing spot', () => {
+  it('never launches from the NEUTRAL ZONE: it drives into its own zone first', () => {
     const { robot, world } = createWorld()
-    // The old hard-coded 3.5-6.6 m window suppressed exactly this shot: a
-    // dumper's own HUB is about 3.0 m from its firing spot, so the routine
-    // parked with a full hopper and never pulled the trigger.
+    robot.heldFuel = robot.fuelCapacity
+    // Dead on the CENTER LINE with a full hopper is the tempting shot that
+    // G407 forbids: the HUB is only 3.6 m away, but no part of the robot is in
+    // the ALLIANCE ZONE, so the routine must drive out to its own side. The fake
+    // chassis is integrated here so the drive is real, not a frozen pose.
+    robot.pose = { x: 0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'hard')
+    const step = 1 / 60
+    let launched = false
+    let illegalLaunch = false
+    for (let i = 0; i < 480 && !launched; i += 1) {
+      ai.update(step, world)
+      if (ai.wantsLaunch()) {
+        launched = true
+        ai.clearLaunch()
+        // Blues' ALLIANCE ZONE is +x, so a shot from x < 4.2418 m is a G407 foul.
+        if (robot.pose.x < ZONES.allianceLineM) illegalLaunch = true
+      }
+      integrate(robot, step)
+    }
+    expect(launched).toBe(true)
+    expect(illegalLaunch).toBe(false)
+    expect(robot.pose.x).toBeGreaterThan(ZONES.allianceLineM)
+  })
+
+  it('holds FUEL while its HUB is inactive instead of dumping it', () => {
+    const { robot, match, world } = createWorld()
+    const blueHub = blueHubElement()
+    robot.heldFuel = robot.fuelCapacity
+    robot.pose = { x: blueHub.x + 3.0, z: 0, yaw: -Math.PI / 2, speedMs: 0 }
+    match.activeHub.blue = false
+    const ai = new AiController(robot, REBUILT, 'hard')
+    let launched = false
+    for (let i = 0; i < 240; i += 1) {
+      ai.update(1 / 60, world)
+      if (ai.wantsLaunch()) {
+        launched = true
+        ai.clearLaunch()
+      }
+    }
+    expect(launched).toBe(false)
+    expect(ai.getState()).not.toBe('score')
+  })
+
+  it('keeps the autonomous routine on its own half of the field', () => {
+    const { robot, world } = createWorld()
+    robot.heldFuel = 0
+    // The only nearby FUEL is across the CENTER LINE, where G403 says an AUTO
+    // robot must not plan to go.
+    world.fuel.nearestPiece = () => ({ x: -2, z: 0 })
+    const ai = new AiController(robot, REBUILT, 'normal', { auto: true })
+    ai.update(1 / 60, world)
+    expect(ai.getState()).not.toBe('collect')
+  })
+
+  it('fires a dumper from a legal spot in its own ALLIANCE ZONE', () => {
+    const { robot, world } = createWorld()
+    // A dumper's own drag-corrected band is short: from 3.0 m it scores, but
+    // only from the ALLIANCE ZONE side of the HUB.
     robot.spec = getRobotSpec('dumper-swerve')
     robot.heldFuel = 4
-    const blueHub = REBUILT.elements.find(
-      (element) => element.kind === 'hub' && element.team === 'blue',
-    )!
-    robot.pose = { x: blueHub.x - 3.0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
+    const blueHub = blueHubElement()
+    robot.pose = { x: blueHub.x + 3.0, z: 0, yaw: -Math.PI / 2, speedMs: 0 }
     const ai = new AiController(robot, REBUILT, 'hard', { auto: true })
 
     let launched = false

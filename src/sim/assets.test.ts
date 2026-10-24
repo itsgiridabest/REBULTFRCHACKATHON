@@ -13,6 +13,7 @@ import {
   TRENCH_SIZE_M,
   TRENCH_Z_M,
 } from '../game/rebuilt'
+import { ZONES } from '../game/fieldSpec'
 import { buildField } from './field'
 import { FuelManager } from './fuel'
 import { Robot } from './robot'
@@ -27,29 +28,36 @@ const DT = 1 / 60
  * and game manual §5, so a later visual tweak cannot silently drift off the
  * published arena again.
  */
-describe('field geometry matches the official drawings', () => {
-  it('uses the 604.20 in x 317.688 in playing surface', () => {
-    expect(REBUILT.field.lengthM).toBeCloseTo(15.3467, 3)
+describe('field geometry matches the official CAD and drawings', () => {
+  it('uses the 651.22 in x 317.688 in playing surface', () => {
+    expect(REBUILT.field.lengthM).toBeCloseTo(16.541, 3)
     expect(REBUILT.field.widthM).toBeCloseTo(8.0693, 3)
-    expect(FIELD_BOUNDS.maxX).toBeCloseTo(7.6733, 3)
+    expect(FIELD_BOUNDS.maxX).toBeCloseTo(8.2705, 3)
     expect(FIELD_BOUNDS.maxZ).toBeCloseTo(4.0346, 3)
+    // The ALLIANCE ZONE tape sits 158.60 in in from each wall: |x| = 167.00 in.
+    expect(ZONES.allianceLineM).toBeCloseTo(4.2418, 3)
+    expect(REBUILT.field.lengthM / 2 - ZONES.allianceLineM).toBeCloseTo(4.0284, 3)
   })
 
-  it('puts each HUB centre 158.60 in from its ALLIANCE WALL', () => {
+  it('puts each HUB centre 182.11 in from its ALLIANCE WALL', () => {
     const red = REBUILT.elements.find((element) => element.kind === 'hub' && element.team === 'red')!
     expect(red.size).toEqual(HUB_SIZE_M)
     expect(HUB_SIZE_M[0]).toBeCloseTo(1.1938, 3) // 47.00 in
-    expect(HUB_SIZE_M[1]).toBeCloseTo(1.8288, 3) // 72.000 in
-    expect(HUB_OPENING_RADIUS_M).toBeCloseTo(0.5325, 3) // 41.932 in across corners
-    expect(REBUILT.field.lengthM / 2 - Math.abs(red.x)).toBeCloseTo(4.0284, 3) // 158.60 in
+    expect(HUB_SIZE_M[1]).toBeCloseTo(1.8288, 3) // 72.000 in rim
+    expect(HUB_OPENING_RADIUS_M).toBeCloseTo(0.5325, 3) // 41.932 in across flats
+    expect(red.x).toBeCloseTo(-3.6449, 3) // 143.50 in from the centre line
+    expect(REBUILT.field.lengthM / 2 - Math.abs(red.x)).toBeCloseTo(4.6256, 3) // 182.11 in
+    // The HUB is entirely in the NEUTRAL ZONE: its alliance-side face is flush
+    // with the ALLIANCE ZONE line, 23.50 in behind the HUB centre.
+    expect(Math.abs(red.x) + HUB_SIZE_M[0] / 2).toBeCloseTo(ZONES.allianceLineM, 3)
     expect(REBUILT.hub.openingHeightM).toBeCloseTo(HUB_SIZE_M[1], 6)
     expect(REBUILT.hub.openingRadiusM).toBeCloseTo(HUB_OPENING_RADIUS_M, 6)
   })
 
   it('builds the BUMP as a 15 degree ridge with a 0.61 in lip', () => {
     expect(BUMP_SIZE_M[0]).toBeCloseTo(1.1278, 3) // 44.40 in deep
-    expect(BUMP_SIZE_M[1]).toBeCloseTo(0.1666, 3) // 6.56 in crest
-    expect(BUMP_SIZE_M[2]).toBeCloseTo(1.8542, 3) // 73.00 in wide
+    expect(BUMP_SIZE_M[1]).toBeCloseTo(0.1654, 3) // 6.51 in crest
+    expect(BUMP_SIZE_M[2]).toBeCloseTo(1.8562, 3) // 73.08 in wide
     expect(BUMP_LIP_M).toBeCloseTo(0.0155, 3) // 0.61 in
     const rampDeg = (Math.atan((BUMP_SIZE_M[1] - BUMP_LIP_M) / (BUMP_SIZE_M[0] / 2)) * 180) / Math.PI
     expect(rampDeg).toBeCloseTo(15, 0)
@@ -60,8 +68,11 @@ describe('field geometry matches the official drawings', () => {
     )
     expect(bumps).toHaveLength(2)
     for (const bump of bumps) {
+      // The BUMP is centred on the HUB along the drive-over axis, so the ramp
+      // faces the ALLIANCE ZONE on one side and the CENTER LINE on the other.
       expect(bump.x).toBeCloseTo(hub.x, 6)
-      expect(Math.abs(bump.z) - bump.size[2] / 2).toBeCloseTo(HUB_SIZE_M[2] / 2, 3)
+      // Its inner edge is 20.39 in off the CENTER LINE, 3.11 in clear of the HUB.
+      expect(Math.abs(bump.z) - bump.size[2] / 2).toBeCloseTo(0.518, 3)
     }
   })
 
@@ -71,10 +82,12 @@ describe('field geometry matches the official drawings', () => {
     expect(TRENCH_SIZE_M[2]).toBeCloseTo(1.6675, 3) // 65.65 in across
     expect(TRENCH_CLEAR_WIDTH_M).toBeCloseTo(1.2786, 3) // 50.34 in
     expect(TRENCH_CLEAR_HEIGHT_M).toBeCloseTo(0.5652, 3) // 22.25 in
-    // The arm reaches from the BUMP out to the long guardrail.
-    expect(TRENCH_Z_M + TRENCH_SIZE_M[2] / 2).toBeGreaterThanOrEqual(REBUILT.field.widthM / 2 - 0.01)
+    // The arm reaches from the BUMP out past the long guardrail; the CAD leaves
+    // the TRENCH's inner leg a few centimetres clear of the BUMP's outer edge.
+    expect(TRENCH_Z_M + TRENCH_SIZE_M[2] / 2).toBeGreaterThan(REBUILT.field.widthM / 2)
     const bumpOuter = BUMP_Z_M + BUMP_SIZE_M[2] / 2
-    expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2).toBeCloseTo(bumpOuter, 3)
+    expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2).toBeGreaterThanOrEqual(bumpOuter)
+    expect(TRENCH_Z_M - TRENCH_SIZE_M[2] / 2 - bumpOuter).toBeLessThan(0.1)
   })
 })
 

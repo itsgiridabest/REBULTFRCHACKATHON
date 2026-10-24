@@ -1,5 +1,20 @@
+import { SCORING } from './fieldSpec'
 import type { GameDefinition } from './types'
+import { hubScoresAt } from '../sim/presentation'
 import type { MatchOutcome, MatchPhase, TeamId } from '../sim/types'
+
+/**
+ * TOWER points for one robot at one level (manual §6.5.3, Table 6-4).
+ * Level 1 is worth 15 in AUTO but only 10 in TELEOP; levels 2 and 3 are TELEOP
+ * only, at 20 and 30 points.
+ */
+export function towerPointsForLevel(level: number, phase: 'auto' | 'teleop'): number {
+  if (phase === 'auto') return level === 1 ? SCORING.tower.autoLevel1 : 0
+  if (level === 1) return SCORING.tower.teleopLevel1
+  if (level === 2) return SCORING.tower.teleopLevel2
+  if (level === 3) return SCORING.tower.teleopLevel3
+  return 0
+}
 
 export interface MatchView {
   phase: MatchPhase
@@ -39,6 +54,8 @@ export class MatchController {
   private started = false
   private autoWinner: TeamId = 'red'
   private readonly awards = new Set<string>()
+  /** AUTO Level 1 climbs per alliance; the manual allows at most two robots. */
+  private readonly autoClimbs: Record<TeamId, number> = { red: 0, blue: 0 }
 
   constructor(game: GameDefinition, hasOpponent = false, playerTeam: TeamId = 'red') {
     this.game = game
@@ -69,6 +86,8 @@ export class MatchController {
     this.autoFuel.blue = 0
     this.activeHub.red = this.game.hub.activeInAuto
     this.activeHub.blue = this.game.hub.activeInAuto
+    this.autoClimbs.red = 0
+    this.autoClimbs.blue = 0
   }
 
   reset(): void {
@@ -86,6 +105,8 @@ export class MatchController {
     this.autoFuel.blue = 0
     this.activeHub.red = true
     this.activeHub.blue = true
+    this.autoClimbs.red = 0
+    this.autoClimbs.blue = 0
     this.awards.clear()
   }
 
@@ -178,10 +199,19 @@ export class MatchController {
     this.outcome = mine > theirs ? 'win' : mine < theirs ? 'loss' : 'tie'
   }
 
+  /**
+   * True when a FUEL entering this alliance's HUB right now counts. This is the
+   * light state plus the manual's 3 s post-deactivation scoring window, so it
+   * answers the question the scorer needs, not the one the LEDs show.
+   */
+  isHubActive(team: TeamId): boolean {
+    return hubScoresAt(this.game, this.phase, this.timeRemaining, team, this.autoWinner)
+  }
+
   /** Returns the points awarded, or 0 when the hub is inactive. */
   scoreFuel(team: TeamId): number {
     if (!this.started || this.phase === 'complete') return 0
-    const active = this.activeHub[team]
+    const active = this.isHubActive(team)
     const points = active ? this.game.hub.points : this.game.hub.inactivePoints
     if (points > 0) {
       this.scores[team] += points
@@ -191,23 +221,32 @@ export class MatchController {
     return points
   }
 
+  /**
+   * TOWER eligibility: Level 1 in AUTO (at most two robots per alliance, so at
+   * most two awards) and one climb per alliance in END GAME.
+   */
   canClimb(team: TeamId): boolean {
     if (!this.started) return false
-    if (this.phase === 'auto') return !this.awards.has(`${team}:auto`)
+    if (this.phase === 'auto') {
+      return this.autoClimbs[team] < SCORING.tower.autoMaxLevel1Robots
+    }
     if (this.phase === 'endgame') return !this.awards.has(`${team}:teleop`)
     return false
   }
 
-  /** Simplified tower award: level 1 in AUTO, mid rung in END GAME. */
+  /** TOWER points already banked by this alliance. */
+  towerLevelPoints(level: number): number {
+    return towerPointsForLevel(level, this.phase === 'auto' ? 'auto' : 'teleop')
+  }
+
+  /** Simplified tower award: Level 1 in AUTO, the configured rung in END GAME. */
   awardClimb(team: TeamId): number {
     if (!this.canClimb(team)) return 0
-    const key = this.phase === 'auto' ? `${team}:auto` : `${team}:teleop`
-    this.awards.add(key)
-    const points =
-      this.phase === 'auto'
-        ? this.game.tower.autoPoints
-        : (this.game.tower.levels.find((level) => level.level === this.game.tower.climbLevel)
-            ?.points ?? 0)
+    const auto = this.phase === 'auto'
+    if (auto) this.autoClimbs[team] += 1
+    else this.awards.add(`${team}:teleop`)
+    const level = auto ? 1 : this.game.tower.climbLevel
+    const points = towerPointsForLevel(level, auto ? 'auto' : 'teleop')
     this.scores[team] += points
     this.towerPoints[team] += points
     return points

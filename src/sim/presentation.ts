@@ -1,3 +1,4 @@
+import { SCORING } from '../game/fieldSpec'
 import type { GameDefinition } from '../game/types'
 import type { MatchPhase, TeamId } from './types'
 
@@ -22,10 +23,92 @@ const opposite = (team: TeamId): TeamId => (team === 'red' ? 'blue' : 'red')
 
 const SHIFT_PHASES: MatchPhase[] = ['shift1', 'shift2', 'shift3', 'shift4']
 
-/** Which alliance HUB is active in each of the four alliance shifts. */
+/**
+ * Which alliance HUB is active in each of the four ALLIANCE SHIFTS.
+ *
+ * Manual §6.4: "The ALLIANCE that scored more FUEL in AUTO has its HUB inactive
+ * in Shift 1", and HUB status alternates every shift after that, so the AUTO
+ * loser is active first.
+ */
 export function shiftSchedule(autoWinner: TeamId): TeamId[] {
-  // The alliance that scored more FUEL in AUTO has its HUB inactive in Shift 1.
   return [opposite(autoWinner), autoWinner, opposite(autoWinner), autoWinner]
+}
+
+/**
+ * Length of one match segment, from the game definition.
+ *
+ * Manual Table 6-2: AUTO 20 s, TRANSITION SHIFT 10 s, four 25 s ALLIANCE
+ * SHIFTS, END GAME 30 s (TELEOP 2:20 in total).
+ */
+export function phaseDuration(game: GameDefinition, phase: MatchPhase): number {
+  const timing = game.timing
+  switch (phase) {
+    case 'auto':
+      return timing.autoS
+    case 'transition':
+      return timing.transitionS
+    case 'shift1':
+    case 'shift2':
+    case 'shift3':
+    case 'shift4':
+      return timing.shiftS
+    case 'endgame':
+      return timing.endgameS
+    default:
+      return 0
+  }
+}
+
+/**
+ * Is this alliance's HUB lit at this instant (manual §6.4)?
+ *
+ * Both HUBs are lit in AUTO, in the 10 s TRANSITION SHIFT and in END GAME.
+ * During the four ALLIANCE SHIFTS only one HUB is lit and the lit HUB alternates,
+ * starting with the AUTO loser. This is the LED state; use `hubScoresAt` when the
+ * question is whether a FUEL counts, because the manual allows a short
+ * post-deactivation processing window (§6.5).
+ */
+export function hubActiveAt(
+  // The game and the clock are not needed for the light state, but keeping the
+  // same signature as `hubScoresAt` lets callers swap one for the other.
+  _game: GameDefinition,
+  phase: MatchPhase,
+  _timeRemaining: number,
+  team: TeamId,
+  autoWinner: TeamId,
+): boolean {
+  if (phase === 'none' || phase === 'complete') return false
+  if (phase === 'auto' || phase === 'transition' || phase === 'endgame') return true
+  const index = shiftIndex(phase)
+  if (index < 0) return false
+  return shiftSchedule(autoWinner)[index] === team
+}
+
+/**
+ * Does a FUEL entering this HUB right now count?
+ *
+ * Manual §6.5: "Assessment of FUEL scored in the HUB continues for 3 seconds
+ * after the HUB deactivates to account for FUEL processing time." So a piece that
+ * crosses the rim in the first `SCORING.deactivationGraceS` seconds of a shift is
+ * still counted for the alliance whose HUB just went dark, even though its lights
+ * are out.
+ */
+export function hubScoresAt(
+  game: GameDefinition,
+  phase: MatchPhase,
+  timeRemaining: number,
+  team: TeamId,
+  autoWinner: TeamId,
+): boolean {
+  if (hubActiveAt(game, phase, timeRemaining, team, autoWinner)) return true
+  const index = shiftIndex(phase)
+  if (index < 0) return false
+  const elapsed = Math.max(0, phaseDuration(game, phase) - Math.max(0, timeRemaining))
+  if (elapsed > SCORING.deactivationGraceS) return false
+  // Only the HUB that was lit in the previous segment gets the window. The
+  // TRANSITION SHIFT lights both, so the AUTO loser always gets it in Shift 1.
+  const schedule = shiftSchedule(autoWinner)
+  return index === 0 || schedule[index - 1] === team
 }
 
 export function shiftIndex(phase: MatchPhase): number {
@@ -96,9 +179,10 @@ export function hubLightState(
   if (phase === 'transition') return team === autoWinner ? 'chase' : 'active'
   if (!active) return 'off'
   if (phase === 'auto' || phase === 'endgame') return 'active'
-  // Shifts alternate, so the lit HUB deactivates at the next shift boundary.
+  // Shifts alternate, so the lit HUB deactivates at the next shift boundary and
+  // warns for the processing window the manual allows after deactivation.
   // END GAME lights both HUBs, so Shift 4 has no deactivation warning.
-  if (phase !== 'shift4' && timeRemaining <= 3) return 'warning'
+  if (phase !== 'shift4' && timeRemaining <= SCORING.deactivationGraceS) return 'warning'
   return 'active'
 }
 

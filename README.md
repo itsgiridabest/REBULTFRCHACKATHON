@@ -14,12 +14,15 @@ presence and host/guest pairing rules with a dual-ready gate. The host-authorita
 and lobby screens are next; see [Online multiplayer](#online-multiplayer-foundation).
 
 Built on **v0.11 — the visual asset rebuild**. Every field element is modelled to the published
-2026 REBUILT dimensions: 2 in gaffer-tape markings on neutral carpet, a 0.508 m
-polycarbonate guardrail, three driver stations per wall, the 15.347 × 8.069 m playing surface
-from the field drawing, each HUB centre 158.60 in out from its ALLIANCE WALL with a 1.065 m hex
-opening flush at 72 in, 44.40 x 73.00 in fifteen-degree BUMPs with their 0.61 in base lip, a
-1.668 m TRENCH span with its 50.34 x 22.25 in underpass, the OUTPOST chute and corral, and the
-DEPOT barrier at its installed height. All 240 FUEL pieces draw through one instanced mesh, the robots are modular low-poly
+2026 REBUILT dimensions, re-measured from the exported `FE-2026 REBUILT Playing Field.step`
+assembly rather than from photographs: 2 in gaffer-tape markings on neutral carpet, a 0.508 m
+polycarbonate guardrail, three driver stations per wall, the 16.541 × 8.069 m (651.22 × 317.688 in)
+playing surface between the ALLIANCE WALLS and the long guardrails, each HUB centred 143.50 in
+off the CENTER LINE (182.11 in from its ALLIANCE WALL, so its alliance-side face is flush with
+the ALLIANCE ZONE line) with a 1.065 m opening across flats under a 72 in rim, 44.40 × 73.08 in
+fifteen-degree BUMPs with their 0.61 in base lip and flat crest, a 1.668 m TRENCH span with its
+50.34 × 22.25 in underpass outboard of each BUMP, the OUTPOST chutes outside the wall, and the
+DEPOT bin flat on the carpet against it. All 240 FUEL pieces draw through one instanced mesh, the robots are modular low-poly
 models with alliance bumper numerals, and a top-down strategic camera joins the third-person
 driving view. Built on v0.10's autonomous period and drum volley. Online multiplayer is in
 progress; see [Online multiplayer](#online-multiplayer-foundation) and the [Roadmap](#roadmap).
@@ -169,8 +172,10 @@ Shots are projectiles, not homing darts:
 - **Fire lock.** The only lock left is out of range: pull the trigger from beyond the painted
   band and nothing leaves the launcher, the HUD reads `FIRE LOCKED`, and a short toast tells you
   to move in. Close to the HUB the shot is not locked — the wheel throttles down and the ball
-  drops through — so holding F through a drive-by keeps firing. This gate is a simulator rule,
-  not a REBUILT rule: real robots can fire from anywhere.
+  drops through — so holding F through a drive-by keeps firing. The range gate is a simulator
+  rule (real robots can fire from anywhere); the *zone* gate is not — manual G407 only permits a
+  launch while the bumpers are at least partly inside the robot's ALLIANCE ZONE, and the AI obeys
+  it by driving back into its own zone before firing.
 - **Lead while driving.** The ball inherits the launcher's velocity, so the turret aims at the HUB
   pulled back along that motion by the ball's *damped* travel time. A turret tracks the HUB in
   world space and therefore only carries the chassis translation; a fixed launcher is bolted on,
@@ -272,20 +277,21 @@ simplified approximation and is **not competition-accurate**.
 
 | Item | Simulator value | Source |
 | --- | --- | --- |
-| Field | 15.347 m × 8.069 m (604.20 in × 317.688 in) playing surface inside the walls, gray “Medallion” carpet; the welded perimeter is 651.22 in × 325.61 in | 2026 Drawings FE-2026, Manual §5.2 |
+| Field | 16.541 m × 8.069 m (651.22 in × 317.688 in) carpet between the ALLIANCE WALLS and the long guardrails; 4.242 m (167.00 in) from each ALLIANCE WALL is the ALLIANCE ZONE line, so the NEUTRAL ZONE is the middle 334.00 in | 2026 Drawings FE-2026, Manual §5.2–5.3 |
 | Guardrails | 0.508 m clear polycarbonate in aluminium rails, with gates | §5.2 |
-| HUB | 1.194 m square (47.00 in), 1.829 m tall (72.000 in) with the deck flush at the top, 1.065 m hexagonal opening (41.932 in across the corners), 8 AprilTags at 1.124 m, four base exits facing the NEUTRAL ZONE. Centre 4.028 m (158.60 in) from its ALLIANCE WALL | GE-26300, §5.4 |
+| HUB | 1.194 m square (47.00 in), walls to 1.273 m (50.12 in), roof deck 1.515 m (59.64 in), funnel rim 1.829 m (72.00 in); scoring hexagon 1.065 m across flats (41.932 in) / 1.230 m across corners (48.42 in); four base exits facing the NEUTRAL ZONE. Centre 3.645 m (143.50 in) off the CENTER LINE and 4.626 m (182.11 in) from its ALLIANCE WALL, with its alliance-side face flush with the ALLIANCE ZONE line | GE-26300, §5.4 |
 | HUB lights | Alliance color at 100%; pulse 3 s before deactivation; white chase in TRANSITION; off when inactive | §5.4 Table 5-3 |
-| BUMP | 1.128 m deep (44.40 in) × 1.854 m wide (73.00 in) × 0.167 m crest (6.56 in), 0.0155 m (0.61 in) base lip and 15° alliance-colored HDPE ramps; two per HUB, flush against it | GE-26100, §5.5 |
-| TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP | GE-26200, §5.6 |
-| DEPOT | 1.07 m × 0.686 m steel barrier | §5.7 |
-| TOWER | 1.143 m × 1.251 m × 1.988 m, rungs at 0.686 / 1.143 / 1.6 m | §5.8 |
-| OUTPOST | 0.808 × 0.178 m chute opening at 0.714 m, 15° chute | §5.9.2 |
+| BUMP | 1.128 m deep (44.40 in) × 1.856 m wide (73.08 in) × 0.165 m crest (6.51 in), 0.0155 m (0.61 in) base lip and 15° alliance-colored HDPE ramps with a flat crest; two per HUB, flanking it at |z| = 1.446 m | GE-26100, §5.5 |
+| TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP at |z| = 3.284 m | GE-26200, §5.6 |
+| DEPOT | 0.686 m × 1.067 m staging bin (27.00 × 42.00 in) flat on the carpet against the ALLIANCE WALL | §5.7 |
+| TOWER | 1.194 m deep (47.00 in) × 1.251 m wide (49.25 in) × 1.988 m tall (78.25 in), rungs at 0.686 / 1.143 / 1.6 m (27 / 45 / 63 in) | §5.8 |
+| OUTPOST | 0.977 m × 1.432 m footprint (38.45 × 56.37 in), 1.985 m tall (78.13 in), 15° chute outside the ALLIANCE WALL | §5.9.2 |
 | FUEL | 0.15 m diameter, 0.215 kg orange high-vis foam sphere | §5.10.1 |
 | Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m neutral corral. Simulator: 240 total (24 / 24 / 192 incl. preloads) | §6.3.4 |
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
 | Audio cues | match start, buzzer, three bells, shift “power up”, steam whistle, buzzer | §5.12 Table 5-4 |
-| HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB | §6.5.3 |
+| HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB, but assessment continues for 3 s after the HUB deactivates (processing window) | §6.5, §6.5.3 |
+| Launch rule | G407: a ROBOT may only launch FUEL into its HUB while its BUMPERS are partially or fully inside its ALLIANCE ZONE (MAJOR FOUL). The simulator enforces it for the AI and paints the legal firing band on the carpet | §7.4.2 |
 | TOWER scoring | 15 AUTO L1; 10/20/30 TELEOP L1/L2/L3 | §6.5.3 |
 | Challenge target | 100 points ≈ the ENERGIZED ranking-point FUEL threshold (simulator benchmark) | §6.5 |
 
@@ -305,6 +311,12 @@ Implemented lifecycle:
 4. **END GAME** (0:30) — both HUBs lit. Dock in your TOWER zone and hold still for 2.5 s
    to score the simulated mid-rung climb (20 pts).
 5. **COMPLETE** — buzzer, final score with AUTO/TELEOP/TOWER breakdown, replay or return.
+
+The AI plays to the same rulebook: it only fires with its bumpers inside its own ALLIANCE ZONE
+(G407), holds FUEL through an inactive HUB instead of dumping it, stays on its own half during
+AUTO (G403), spends its preload first, and leaves for the TOWER late in END GAME only when the
+climb is worth more than the FUEL still in the hopper. A blocked robot reverses out and
+blacklists the piece it could not reach instead of grinding a wall for the rest of the match.
 
 Simplifications:
 

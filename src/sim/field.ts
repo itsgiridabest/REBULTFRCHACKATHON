@@ -6,6 +6,7 @@ import {
   TRENCH_CLEAR_HEIGHT_M,
   TRENCH_CLEAR_WIDTH_M,
 } from '../game/rebuilt'
+import { HUB, ZONES } from '../game/fieldSpec'
 import type { TeamId } from './types'
 import type { HubLightState } from './presentation'
 
@@ -283,15 +284,16 @@ export function buildField(
   addCollider(halfLength + 2, 0.05, halfWidth + 2, 0, -0.05, 0, 0.9, 0.02)
 
   // Field markings are 2 in (0.051 m) gaffer tape on neutral carpet, exactly
-  // as on the real field: a white CENTER LINE, red/blue ROBOT STARTING LINES at
-  // the ALLIANCE ZONE edge, a white HUMAN STARTING LINE 24 in off each wall and
-  // alliance-area boundary tape. No broad alliance-colored floor zones.
+  // as on the real field: a white CENTER LINE, red/blue ALLIANCE ZONE tape at
+  // |x| = 167.00 in (158.60 in in from each ALLIANCE WALL), a white HUMAN
+  // STARTING LINE 24 in off each wall and alliance-area boundary tape. No broad
+  // alliance-colored floor zones.
   const TAPE = 0.051
   const tape = material(0xe4eaef, 1, 0.02)
   addPlane(group, tape, TAPE, game.field.widthM, 0, 0)
   for (const [team, x] of [
-    ['red', -halfLength + 4.03],
-    ['blue', halfLength - 4.03],
+    ['red', -ZONES.allianceLineM],
+    ['blue', ZONES.allianceLineM],
   ] as const) {
     addPlane(group, material(TEAM_COLORS[team], 0.9, 0.05), TAPE, game.field.widthM, x, 0)
   }
@@ -472,25 +474,56 @@ export function buildField(
 
   const buildHub = (el: FieldElement) => {
     const team = el.team === 'neutral' ? 'red' : el.team
-    const [w, h, d] = el.size
-    const openingRadius = game.hub.openingRadiusM
+    const [w, , d] = el.size
     const towardNeutral = el.x < 0 ? 1 : -1
     const wall = material(GRAPHITE, 0.55, 0.35)
     const trim = material(TEAM_COLORS[team], 0.4, 0.35, 1, TEAM_DEEP[team])
     const thickness = 0.07
 
-    addBox(group, wall, thickness, h - 0.11, d, el.x - (w / 2 - thickness / 2), (h - 0.11) / 2, el.z)
-    addBox(group, wall, thickness, h - 0.11, d, el.x + (w / 2 - thickness / 2), (h - 0.11) / 2, el.z)
-    addBox(group, wall, w - thickness * 2, h - 0.11, thickness, el.x, (h - 0.11) / 2, el.z - (d / 2 - thickness / 2))
-    addBox(group, wall, w - thickness * 2, h - 0.11, thickness, el.x, (h - 0.11) / 2, el.z + (d / 2 - thickness / 2))
+    // GE-26300, measured from the CAD: the four walls top out at 50.12 in
+    // (1.2730 m), a 39.83 in riser box carries the roof deck at 59.64 in
+    // (1.5149 m), and the funnel rises from a 30 x 27 in throat at 56.44 in to
+    // the 72.00 in (1.8288 m) rim. `el.size[1]` is that rim height.
+    const wallH = HUB.wallHeightM
+    const riserH = HUB.riserHeightM
+    const riserW = HUB.riserWidthM
+    const funnelBase = HUB.funnelBaseM
+    const rimH = HUB.rimHeightM
+    const apothem = HUB.openingApothemM
+    // A regular hexagon measured across flats 2a has circumradius 2a / sqrt(3).
+    const rimCircum = (apothem * 2) / Math.sqrt(3)
+    const throatApothem = HUB.throatM[0] / 2 - 0.08
+    const throatCircum = (throatApothem * 2) / Math.sqrt(3)
 
-    addCollider(thickness / 2, (h - 0.11) / 2, d / 2, el.x - (w / 2 - thickness / 2), (h - 0.11) / 2, el.z)
-    addCollider(thickness / 2, (h - 0.11) / 2, d / 2, el.x + (w / 2 - thickness / 2), (h - 0.11) / 2, el.z)
-    addCollider(w / 2 - thickness, (h - 0.11) / 2, thickness / 2, el.x, (h - 0.11) / 2, el.z - (d / 2 - thickness / 2))
-    addCollider(w / 2 - thickness, (h - 0.11) / 2, thickness / 2, el.x, (h - 0.11) / 2, el.z + (d / 2 - thickness / 2))
+    addBox(group, wall, thickness, wallH, d, el.x - (w / 2 - thickness / 2), wallH / 2, el.z)
+    addBox(group, wall, thickness, wallH, d, el.x + (w / 2 - thickness / 2), wallH / 2, el.z)
+    addBox(group, wall, w - thickness * 2, wallH, thickness, el.x, wallH / 2, el.z - (d / 2 - thickness / 2))
+    addBox(group, wall, w - thickness * 2, wallH, thickness, el.x, wallH / 2, el.z + (d / 2 - thickness / 2))
+
+    addCollider(thickness / 2, wallH / 2, d / 2, el.x - (w / 2 - thickness / 2), wallH / 2, el.z)
+    addCollider(thickness / 2, wallH / 2, d / 2, el.x + (w / 2 - thickness / 2), wallH / 2, el.z)
+    addCollider(w / 2 - thickness, wallH / 2, thickness / 2, el.x, wallH / 2, el.z - (d / 2 - thickness / 2))
+    addCollider(w / 2 - thickness, wallH / 2, thickness / 2, el.x, wallH / 2, el.z + (d / 2 - thickness / 2))
+
+    // Riser box: 39.83 in square, from the wall top to the roof deck. The step-in
+    // leaves the open slot all round the top of the walls that scored FUEL exits
+    // through, so it is a gap in the collider too.
+    for (const [sx, sz] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ] as const) {
+      const px = el.x + sx * (riserW / 2 - thickness / 2)
+      const pz = el.z + sz * (riserW / 2 - thickness / 2)
+      const bw = sx === 0 ? riserW - thickness : thickness
+      const bd = sx === 0 ? thickness : riserW
+      addBox(group, wall, bw, riserH - wallH, bd, px, (wallH + riserH) / 2, pz)
+      addCollider(bw / 2, (riserH - wallH) / 2, bd / 2, px, (wallH + riserH) / 2, pz)
+    }
 
     // Team trim bands.
-    for (const y of [0.22, h - 0.28]) {
+    for (const y of [0.22, wallH - 0.16]) {
       addBox(group, trim, w + 0.02, 0.055, 0.035, el.x, y, el.z - d / 2 - 0.018)
       addBox(group, trim, w + 0.02, 0.055, 0.035, el.x, y, el.z + d / 2 + 0.018)
       addBox(group, trim, 0.035, 0.055, d, el.x - w / 2 - 0.018, y, el.z)
@@ -504,21 +537,23 @@ export function buildField(
       addBox(group, panelMaterial, 0.012, 0.9, d - 0.19, el.x + face * (w / 2 + 0.007), 0.68, el.z)
     }
 
-    // Top deck with the hexagonal opening.
+    // Roof deck at 59.64 in, with the funnel cut out of it. The hole matches the
+    // funnel's base rather than the throat, so nothing sits over the opening.
     const plate = new THREE.Mesh(
-      hubTopPlate(w, d, openingRadius + 0.01),
+      hubTopPlate(riserW, riserW, rimCircum * 0.92),
       material(0x39434d, 0.5, 0.4),
     )
     plate.rotation.x = -Math.PI / 2
-    plate.position.set(el.x, h - 0.11, el.z)
+    plate.position.set(el.x, riserH, el.z)
     plate.castShadow = true
     plate.receiveShadow = true
     group.add(plate)
 
-    // The HUB funnel: six dark ramps falling from the opening to a throat above
-    // the four base exits, so a scored FUEL rolls out instead of sitting on top.
+    // The six-panel funnel: 41.932 in across flats at the 72.00 in rim, tapering
+    // to the 30 x 27 in throat. A six-segment cylinder puts a flat on +-z, which
+    // is how the CAD has it oriented.
     const funnel = new THREE.Mesh(
-      new THREE.CylinderGeometry(openingRadius * 0.98, 0.24, 0.62, 6, 1, true),
+      new THREE.CylinderGeometry(rimCircum, throatCircum, rimH - funnelBase, 6, 1, true),
       new THREE.MeshStandardMaterial({
         color: 0x1a222a,
         roughness: 0.85,
@@ -528,23 +563,52 @@ export function buildField(
         side: THREE.DoubleSide,
       }),
     )
-    funnel.position.set(el.x, h - 0.38, el.z)
+    funnel.position.set(el.x, (funnelBase + rimH) / 2, el.z)
     funnel.castShadow = false
     group.add(funnel)
 
-    // Physics: the deck is a solid panel everywhere except the hexagon, so only
-    // the thin slivers along the four roof edges get a collider.
-    const rimThickness = 0.062
-    const rimHeight = 0.05
-    const rimY = h - rimHeight / 2
-    addCollider(rimThickness / 2, rimHeight / 2, d / 2, el.x - (w / 2 - rimThickness / 2), rimY, el.z)
-    addCollider(rimThickness / 2, rimHeight / 2, d / 2, el.x + (w / 2 - rimThickness / 2), rimY, el.z)
-    addCollider(w / 2 - rimThickness, rimHeight / 2, rimThickness / 2, el.x, rimY, el.z - (d / 2 - rimThickness / 2))
-    addCollider(w / 2 - rimThickness, rimHeight / 2, rimThickness / 2, el.x, rimY, el.z + (d / 2 - rimThickness / 2))
+    // Hexagonal rim band, so the opening reads from the chase camera.
+    const rimBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(rimCircum + 0.014, rimCircum + 0.014, 0.04, 6, 1, false),
+      material(0x2b353f, 0.5, 0.5),
+    )
+    rimBand.position.set(el.x, rimH - 0.02, el.z)
+    rimBand.castShadow = false
+    group.add(rimBand)
 
-    // Rear net and four base exits facing the neutral zone.
+    // Physics for the funnel: six panels around the opening, so a FUEL thrown
+    // short bounces off the funnel instead of passing through it while the
+    // middle stays open for scoring. Close to vertical is deliberate — a 13
+    // degree lean changes nothing a robot can feel.
+    const panelThickness = 0.035
+    // Sit the panels just outside the scoring radius, and stop them a little
+    // below the rim, so a FUEL that clears the rim is never clipped by a collider
+    // it cannot see.
+    const panelApothem = apothem + 0.035
+    const panelWidth = (apothem * 2) / Math.sqrt(3)
+    const panelHeight = rimH - funnelBase - 0.09
+    for (let i = 0; i < 6; i += 1) {
+      const phi = Math.PI / 6 + (i * Math.PI) / 3
+      const quat = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, Math.PI / 2 - phi, 0),
+      )
+      world.createCollider(
+        RAPIER.ColliderDesc.cuboid(panelWidth / 2, panelHeight / 2, panelThickness / 2)
+          .setTranslation(
+            el.x + Math.cos(phi) * panelApothem,
+            funnelBase + panelHeight / 2,
+            el.z + Math.sin(phi) * panelApothem,
+          )
+          .setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w })
+          .setFriction(0.4)
+          .setRestitution(0.25),
+        ground,
+      )
+    }
+
+    // Rear net: aesthetic, hung on the net poles behind the HUB.
     const net = new THREE.Mesh(
-      new THREE.PlaneGeometry(w * 0.86, h - 0.42),
+      new THREE.PlaneGeometry(w * 0.86, 1.5),
       new THREE.MeshStandardMaterial({
         color: 0x0c1116,
         roughness: 1,
@@ -554,45 +618,51 @@ export function buildField(
       }),
     )
     net.rotation.y = Math.PI / 2
-    net.position.set(el.x - towardNeutral * (w / 2 + 0.005), h / 2 - 0.04, el.z)
+    net.position.set(el.x - towardNeutral * (w / 2 + 0.04), wallH + 0.5, el.z)
     group.add(net)
 
-    // Four FUEL exits at the base facing the NEUTRAL ZONE, recessed into the
-    // wall with the FUEL counter's amber light in the mouth of each one.
-    for (const zOffset of [-0.42, -0.14, 0.14, 0.42]) {
+    // Scored FUEL leaves through the open slot between the wall top (50.12 in) and
+    // the roof deck (59.64 in). The CAD carries a diffuser on all four faces there
+    // (GE-26309..26311), so the slot runs all the way round with the counter's
+    // amber light showing inside it.
+    const slotHeight = riserH - wallH - 0.05
+    const slotY = (wallH + riserH) / 2
+    for (const face of [-1, 1] as const) {
       addBox(
         group,
         material(0x05080a, 1, 0.05),
-        0.1,
-        0.3,
-        0.21,
-        el.x + towardNeutral * (w / 2 - 0.045),
-        0.165,
-        el.z + zOffset,
+        thickness * 1.3,
+        slotHeight,
+        w * 0.92,
+        el.x + face * (w / 2 - thickness / 2),
+        slotY,
+        el.z,
       )
-      const glowStrip = addBox(
+      addBox(
         group,
-        basic(0xffc62e),
-        0.015,
-        0.045,
-        0.17,
-        el.x + towardNeutral * (w / 2 - 0.105),
-        0.055,
-        el.z + zOffset,
+        material(0x05080a, 1, 0.05),
+        w * 0.92,
+        slotHeight,
+        thickness * 1.3,
+        el.x,
+        slotY,
+        el.z + face * (d / 2 - thickness / 2),
       )
-      glowStrip.castShadow = false
-      // Diffuser lip that guides a returning FUEL out onto the carpet.
-      const diffuser = addBox(
-        group,
-        material(0x3a444e, 0.5, 0.5),
-        0.16,
-        0.012,
-        0.22,
-        el.x + towardNeutral * (w / 2 + 0.06),
-        0.018,
-        el.z + zOffset,
-      )
-      diffuser.rotation.z = towardNeutral * -0.16
+    }
+    for (const face of [-1, 1] as const) {
+      for (const offset of [-0.4, -0.13, 0.13, 0.4]) {
+        const glowStrip = addBox(
+          group,
+          basic(0xffc62e),
+          0.012,
+          0.05,
+          0.16,
+          el.x + face * (w / 2 - 0.02),
+          slotY,
+          el.z + offset,
+        )
+        glowStrip.castShadow = false
+      }
     }
 
     // AprilTags: two per face, as on the real HUB.
@@ -616,15 +686,15 @@ export function buildField(
     for (const face of [-1, 1] as const) {
       for (const offset of [-0.27, 0.27]) {
         // Tag centers are 44.25 in (1.124 m) above the carpet.
-        addTag(el.x + offset, 1.124, el.z + face * (d / 2 + 0.012), face > 0 ? 0 : Math.PI)
-        addTag(el.x + face * (w / 2 + 0.012), 1.124, el.z + offset, face > 0 ? Math.PI / 2 : -Math.PI / 2)
+        addTag(el.x + offset, HUB.tagHeightM, el.z + face * (d / 2 + 0.012), face > 0 ? 0 : Math.PI)
+        addTag(el.x + face * (w / 2 + 0.012), HUB.tagHeightM, el.z + offset, face > 0 ? Math.PI / 2 : -Math.PI / 2)
       }
     }
 
     // DMX light bars along the top angles, one material per bar.
     const bars: THREE.MeshBasicMaterial[] = []
     const glows: THREE.SpriteMaterial[] = []
-    const barHeight = h + 0.035
+    const barHeight = wallH + 0.035
     const barPositions: [number, number, number, number, number, number][] = [
       [w + 0.04, 0.05, 0.07, 0, barHeight, -d / 2 - 0.035],
       [w + 0.04, 0.05, 0.07, 0, barHeight, d / 2 + 0.035],
@@ -655,7 +725,7 @@ export function buildField(
     }
 
     const stateLight = new THREE.PointLight(TEAM_COLORS[team], 7, 7.5, 2)
-    stateLight.position.set(el.x, h + 0.5, el.z)
+    stateLight.position.set(el.x, rimH + 0.45, el.z)
     group.add(stateLight)
 
     const ringMaterial = new THREE.MeshBasicMaterial({
@@ -664,9 +734,9 @@ export function buildField(
       opacity: 0.55,
       depthWrite: false,
     })
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.02, 6, 40), ringMaterial)
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rimCircum + 0.06, 0.02, 6, 40), ringMaterial)
     ring.rotation.x = -Math.PI / 2
-    ring.position.set(el.x, h + 0.04, el.z)
+    ring.position.set(el.x, rimH + 0.02, el.z)
     group.add(ring)
 
     const shockMaterial = new THREE.MeshBasicMaterial({
@@ -675,9 +745,9 @@ export function buildField(
       opacity: 0,
       depthWrite: false,
     })
-    const shock = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.045, 8, 44), shockMaterial)
+    const shock = new THREE.Mesh(new THREE.TorusGeometry(rimCircum + 0.06, 0.045, 8, 44), shockMaterial)
     shock.rotation.x = -Math.PI / 2
-    shock.position.set(el.x, h + 0.16, el.z)
+    shock.position.set(el.x, rimH + 0.14, el.z)
     group.add(shock)
 
     hubVisuals.set(team, {

@@ -5,13 +5,13 @@
  */
 export const FIELD = {
   /**
-   * Playing surface inside the perimeter walls: 604.20 in x 317.688 in
-   * (15.347 m x 8.069 m). The welded perimeter is 651.22 in x 325.61 in overall;
-   * the extra length is the 23.51 in driver-station decking behind each
-   * ALLIANCE WALL and the extra width is the 3.96 in long guardrails.
+   * Playing surface between the ALLIANCE WALLS and the long guardrails:
+   * 651.22 in x 317.688 in (16.541 m x 8.069 m). These are the CAD's inner
+   * faces: the driver-station decking sits outside the 325.61 in half length
+   * and the guardrail polycarbonate outside the 158.844 in half width.
    */
   widthM: 8.0693,
-  lengthM: 15.3467,
+  lengthM: 16.5410,
   wallHeightM: 0.6,
   carpetFriction: 0.85,
 } as const

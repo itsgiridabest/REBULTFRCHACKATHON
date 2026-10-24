@@ -91,7 +91,12 @@ export function stagePieces(game: GameDefinition): StagedPiece[] {
       const row = Math.floor(index / columns)
       points.push({
         x: zone.x - zone.widthM / 2 + (column + 0.5) * cellWidth + (rng() - 0.5) * jitter,
-        y: baseY + layer * (radius * 2 + 0.006) + (rng() - 0.5) * jitter * 0.5,
+        // Keep every piece above the carpet even with the jitter applied, or a
+        // staged FUEL spawns half-sunk in the floor.
+        y: Math.max(
+          radius,
+          baseY + layer * (radius * 2 + 0.006) + (rng() - 0.5) * jitter * 0.5,
+        ),
         z: zone.z - zone.depthM / 2 + (row + 0.5) * cellDepth + (rng() - 0.5) * jitter,
       })
     }

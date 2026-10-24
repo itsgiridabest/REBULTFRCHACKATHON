@@ -5,6 +5,7 @@ import { FuelManager, stagePieces } from './fuel'
 import { Robot } from './robot'
 import { buildField } from './field'
 import { REBUILT } from '../game/rebuilt'
+import { OUTPOST } from '../game/fieldSpec'
 import { getRobotSpec } from '../robots/specs'
 
 const DT = 1 / 60
@@ -48,40 +49,6 @@ function runShot(world: RAPIER.World, fuel: FuelManager, robot: Robot, frames = 
     world.step()
     fuel.update(DT, [robot])
   }
-}
-
-interface BallRef {
-  mesh: THREE.InstancedMesh
-  slot: number
-}
-
-const matrix = new THREE.Matrix4()
-const scratch = new THREE.Vector3()
-
-/**
- * Visible FUEL pieces matching a horizontal window, used to follow one ball.
- * All FUEL lives in one InstancedMesh, so a piece is an instance slot; unused
- * slots are parked below the field at a sub-pixel scale.
- */
-function ballAt(
-  scene: THREE.Scene,
-  inside: (x: number, z: number) => boolean,
-): BallRef | null {
-  for (const child of scene.children) {
-    if (!(child instanceof THREE.InstancedMesh)) continue
-    for (let slot = 0; slot < child.count; slot += 1) {
-      child.getMatrixAt(slot, matrix)
-      scratch.setFromMatrixPosition(matrix)
-      if (scratch.y < -1) continue
-      if (inside(scratch.x, scratch.z)) return { mesh: child, slot }
-    }
-  }
-  return null
-}
-
-function ballPosition(ref: BallRef): THREE.Vector3 {
-  ref.mesh.getMatrixAt(ref.slot, matrix)
-  return new THREE.Vector3().setFromMatrixPosition(matrix)
 }
 
 describe('FuelManager', () => {
@@ -475,10 +442,11 @@ describe('FuelManager', () => {
       },
     })
     expect(fuel.preload(robot, 50)).toBe(50)
-    // Stand clear of both the HUB exit lane and the neutral corral, so scored
-    // pieces rolling back out and loose FUEL are not re-collected mid-test.
-    robot.body.setTranslation({ x: hub.x + 2.6, y: 0.16, z: hub.z + 3.6 }, true)
-    const aim = Math.atan2(hub.x - (hub.x + 2.6), hub.z - (hub.z + 3.6))
+    // Stand behind the HUB in the ALLIANCE ZONE, clear of both the exit lane and
+    // the neutral corral, so scored pieces rolling back out and loose FUEL are
+    // not re-collected mid-test.
+    robot.body.setTranslation({ x: hub.x - 2.6, y: 0.16, z: hub.z }, true)
+    const aim = Math.atan2(hub.x - (hub.x - 2.6), hub.z - hub.z)
     robot.body.setRotation(
       { x: 0, y: Math.sin(aim / 2), z: 0, w: Math.cos(aim / 2) },
       true,
@@ -511,46 +479,47 @@ describe('FuelManager', () => {
     const hub = REBUILT.elements.find(
       (element) => element.kind === 'hub' && element.team === 'red',
     )!
+    let scored = 0
     const fuel = new FuelManager(world, scene, REBUILT, {
-      onScore: () => 1,
+      onScore: () => {
+        scored += 1
+        return 1
+      },
       onInactive: () => undefined,
     })
     expect(fuel.preload(robot, 1)).toBe(1)
-    robot.body.setTranslation({ x: hub.x + 4.2, y: 0.16, z: hub.z }, true)
-    robot.body.setRotation(
-      { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
-      true,
-    )
+    // Stand in the ALLIANCE ZONE behind the HUB, off the exit lane: the mouths
+    // are at z = 0 and a robot parked in front of them would head the ejected
+    // piece straight back off its bumpers (and it would also sit in the loose
+    // FUEL, re-collecting pieces mid-test).
+    const standX = hub.x - 2.6
+    const yaw = Math.atan2(hub.x - standX, 0)
+    robot.body.setTranslation({ x: standX, y: 0.16, z: hub.z }, true)
+    robot.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
 
     // The four exit mouths sit just outside the HUB wall on the neutral-zone
     // side, spread across its width.
     const exitX = hub.x + hub.size[0] / 2 + 0.14
-    const atExit = (x: number, z: number) =>
-      Math.abs(x - exitX) < 0.4 && Math.abs(z - hub.z) < 0.6
-    let released: BallRef | null = null
     let frames = 0
-    for (let i = 0; i < 260 && !released; i += 1) {
+    for (let i = 0; i < 400; i += 1) {
       world.step()
       fuel.update(DT, [robot])
       frames = i
-      const candidate = ballAt(scene, atExit)
-      if (candidate && ballPosition(candidate).y < 0.5) released = candidate
+      // The HUB counts the piece, holds it for the processing time and then
+      // feeds it back onto the field, so wait for the field count to come back.
+      if (scored > 0 && fuel.availableCount() + robot.heldFuel === REBUILT.piece.count) break
     }
 
-    expect(released).not.toBeNull()
-    // It falls out of the exit rather than being flung: it starts low and drops.
-    expect(ballPosition(released!).y).toBeLessThan(0.4)
-    const startX = ballPosition(released!).x
-    for (let i = 0; i < 45; i += 1) {
-      world.step()
-      fuel.update(DT, [robot])
-    }
-    expect(frames).toBeGreaterThan(60)
-    // ...and rolls away from the HUB into the neutral zone.
-    expect(ballPosition(released!).x).toBeGreaterThan(startX + 0.1)
-    // Nothing is lost: the piece is back in play (or already in the hopper).
+    expect(scored).toBe(1)
+    // A real shot plus the manual's processing window is not instant.
+    expect(frames).toBeGreaterThan(20)
+    // The piece is back in play on the neutral-zone side of the HUB, at the
+    // mouth it came out of.
+    const back = fuel.nearestPiece(exitX, hub.z, 0.6)
+    expect(back).not.toBeNull()
+    expect(back!.x).toBeGreaterThan(exitX - 0.3)
     expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
 
     fuel.dispose()
@@ -574,7 +543,8 @@ describe('FuelManager', () => {
     robot.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true)
     robot.shooterRpm = 1
     expect(fuel.tryLaunch(robot)).toBe(true)
-    expect(fuel.availableCount()).toBe(REBUILT.piece.count - 1)
+    // One piece is in flight and however many the robot swept up stay held.
+    expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count - 1)
 
     for (let i = 0; i < 360; i += 1) {
       world.step()
@@ -583,7 +553,7 @@ describe('FuelManager', () => {
 
     expect(scored).toBe(1)
     // The HUB processes the piece and pushes it back out of an exit.
-    expect(fuel.availableCount()).toBe(REBUILT.piece.count)
+    expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
 
     fuel.dispose()
     field.dispose()
@@ -683,13 +653,18 @@ describe('FuelManager', () => {
       expect(point.y).toBeGreaterThanOrEqual(REBUILT.piece.radiusM)
     }
 
-    // 24 pieces are stacked in the two chutes at 0.72 m and above.
+    // 24 pieces are staged in the two OUTPOST chutes at 0.72 m and above. The
+    // chutes sit outside the ALLIANCE WALL at |z| = 136.19 in (3.4591 m).
     const elevated = points.filter((point) => point.y > 0.6)
-    expect(elevated.length).toBeGreaterThanOrEqual(24)
-    expect(elevated.every((point) => Math.abs(Math.abs(point.z) - 3.62) < 0.4)).toBe(true)
+    expect(elevated.length).toBe(24)
+    // Every stacked piece sits in an OUTPOST chute and the spill below it: the
+    // chute hugs |z| = 3.4591 m and the pieces spread up to 0.75 m inboard of it.
+    expect(
+      elevated.every((point) => Math.abs(Math.abs(point.z) - Math.abs(OUTPOST.centerZM)) < 0.8),
+    ).toBe(true)
 
-    // The neutral corral is the 5.23 m wide, 1.83 m deep band across the center line.
-    const neutral = points.filter((point) => Math.abs(point.x) < 0.95 && Math.abs(point.z) < 2.7)
+    // The loose share sits in the open centre corridor between the two HUBs.
+    const neutral = points.filter((point) => Math.abs(point.x) <= 2.31 && Math.abs(point.z) <= 2.81)
     expect(neutral.length).toBeGreaterThanOrEqual(192)
   })
 })

@@ -3,6 +3,7 @@ import type { MatchController } from '../game/match'
 import type { DriveCommand, RobotSpec, TeamId } from './types'
 import type { Robot, RobotPose } from './robot'
 import { openingRise, shootingBand } from './ballistics'
+import { PLAY_SURFACE, ZONES, inAllianceZone } from '../game/fieldSpec'
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard'
 
@@ -150,6 +151,17 @@ export class AiController {
   /** Distances from the HUB centre this launcher can actually score from. */
   private readonly fireMinM: number
   private readonly fireMaxM: number
+  /**
+   * Nearest distance from the HUB centre at which the robot can legally launch
+   * (G407): its bumpers must be partly inside its own ALLIANCE ZONE, and the
+   * HUB's alliance-side face is flush with that zone boundary, so the shot has
+   * to be taken from the zone side of the line. 0.45 m of bumper margin.
+   */
+  private readonly legalShotMinM: number
+  /** The furthest back in its own zone this launcher can still score from. */
+  private readonly legalShotMaxM: number
+  /** Distance from the HUB centre of the spot the robot drives to. */
+  private readonly spotDistanceM: number
 
   constructor(
     robot: AiRobotLike,
@@ -179,6 +191,24 @@ export class AiController {
     this.fireMaxM = Math.max(1.6, band.maxM - 0.3)
     const near = Math.max(0.9, Math.min(band.minM, this.fireMaxM - 1.2))
     this.fireMinM = near + 0.3
+    // G407 gate: the ALLIANCE ZONE starts at |x| = ZONES.allianceLineM and the
+    // HUB centre sits 3.645 m out, so the closest legal shot is taken from just
+    // beyond the line. Beyond the far edge of the band the ball falls short.
+    this.legalShotMinM = Math.max(
+      this.fireMinM,
+      ZONES.allianceLineM - Math.abs(this.hubX) + 0.45,
+    )
+    // The far edge is also bounded by the ALLIANCE WALL: a robot cannot stand
+    // 8 m behind a HUB that sits 4.6 m from the wall.
+    const roomInZoneM = PLAY_SURFACE.halfLengthM - Math.abs(this.hubX) - 0.45
+    this.legalShotMaxM = Math.max(
+      this.legalShotMinM + 0.5,
+      Math.min(this.fireMaxM, roomInZoneM),
+    )
+    this.spotDistanceM = Math.min(
+      Math.max(4.2, this.legalShotMinM + 0.15),
+      this.legalShotMaxM - 0.1,
+    )
     this.loadTarget = Math.max(4, Math.min(8, robot.fuelCapacity))
     const tower = game.elements.find(
       (element) => element.kind === 'tower' && element.team === robot.team,
@@ -294,17 +324,26 @@ export class AiController {
     }
 
     if (inEndgame && timeLeft < this.tuning.climbLeadS && match.canClimb(this.robot.team)) {
-      this.enterState('climb')
-      this.targetX = this.towerX
-      this.targetZ = this.towerZ
-      return
+      // Keep scoring while there is still FUEL worth more than the climb: a
+      // loaded hopper with time left is better spent in the (now active) HUB.
+      // A nearly empty one goes for the TOWER straight away.
+      const worthScoring =
+        this.robot.heldFuel >= this.loadTarget * 0.75 && timeLeft > 12
+      if (!worthScoring) {
+        this.enterState('climb')
+        this.targetX = this.towerX
+        this.targetZ = this.towerZ
+        return
+      }
     }
 
-    // Do not dump FUEL into an inactive HUB: keep collecting and wait it out.
+    // Do not dump FUEL into an inactive HUB: keep collecting and wait it out,
+    // staging inside our own ALLIANCE ZONE so the shift flips with the robot
+    // already in a legal firing position.
     if (!match.activeHub[this.robot.team]) {
       if (this.robot.heldFuel < this.robot.fuelCapacity) {
-        const piece = world.fuel.nearestPiece(pose.x, pose.z, this.tuning.searchRadiusM)
-        if (piece && !this.isBlacklisted(piece.x, piece.z)) {
+        const piece = this.reachablePiece(world, pose)
+        if (piece) {
           if (this.state !== 'collect') this.enterState('collect')
           this.targetX = piece.x
           this.targetZ = piece.z
@@ -312,8 +351,9 @@ export class AiController {
         }
       }
       if (this.state !== 'roam') this.enterState('roam')
-      this.targetX = this.hubX + (this.hubX > 0 ? -3.4 : 3.4)
-      this.targetZ = this.hubZ
+      const spot = this.shootingSpot()
+      this.targetX = spot.x
+      this.targetZ = spot.z
       return
     }
 
@@ -324,12 +364,8 @@ export class AiController {
       return
     }
 
-    const piece = world.fuel.nearestPiece(
-      pose.x,
-      pose.z,
-      this.tuning.searchRadiusM,
-    )
-    if (piece && !this.isBlacklisted(piece.x, piece.z)) {
+    const piece = this.reachablePiece(world, pose)
+    if (piece) {
       if (this.state !== 'collect') this.enterState('collect')
       this.targetX = piece.x
       this.targetZ = piece.z
@@ -339,6 +375,32 @@ export class AiController {
     if (this.state !== 'roam') this.enterState('roam')
     this.targetX = 0
     this.targetZ = 0
+  }
+
+  /**
+   * Nearest FUEL this robot may legally go for. In AUTO a robot must not plan
+   * to cross the CENTER LINE (manual G403), so anything on the far side is
+   * ignored for the whole 20 s period; in TELEOP the whole NEUTRAL ZONE is fair
+   * game, which is where the shared FUEL supply ends up.
+   */
+  private reachablePiece(world: AiWorld, pose: RobotPose): { x: number; z: number } | null {
+    const piece = world.fuel.nearestPiece(pose.x, pose.z, this.tuning.searchRadiusM)
+    if (!piece || this.isBlacklisted(piece.x, piece.z)) return null
+    if (this.auto && world.match.phase === 'auto') {
+      const ownHalf = this.robot.team === 'red' ? piece.x <= 0 : piece.x >= 0
+      if (!ownHalf) return null
+    }
+    return piece
+  }
+
+  /**
+   * Where this robot should stand to score: on the HUB's alliance-zone side,
+   * far enough out that its bumpers are inside the zone (G407) and close enough
+   * that its own launcher still reaches the opening.
+   */
+  private shootingSpot(): { x: number; z: number } {
+    const outward = this.hubX < 0 ? -1 : 1
+    return { x: this.hubX + outward * this.spotDistanceM, z: this.hubZ }
   }
 
   private enterState(next: AiState): void {
@@ -353,7 +415,12 @@ export class AiController {
       const hubDz = this.hubZ - pose.z
       const hubDistance = Math.hypot(hubDx, hubDz)
       const aimError = wrapAngle(Math.atan2(hubDx, hubDz) - pose.yaw)
-      const inWindow = hubDistance >= this.fireMinM && hubDistance <= this.fireMaxM
+      // A legal shot needs a distance inside this robot's band AND the robot
+      // inside its own ALLIANCE ZONE (G407). Shooting from the NEUTRAL ZONE or
+      // from the opponent's half is a MAJOR FOUL, so it is never attempted.
+      const legal = inAllianceZone(this.robot.team, pose.x)
+      const inWindow =
+        legal && hubDistance >= this.legalShotMinM && hubDistance <= this.legalShotMaxM
 
       // Autonomous preloads are worth more than a perfect firing-spot approach:
       // if the routine already sits inside its own band, it stops where it is and
@@ -374,13 +441,13 @@ export class AiController {
         return
       }
 
-      // Firing spot ~4.2 m from the HUB, inside this robot's scoring band.
-      const spotX = this.hubX + (this.hubX < 0 ? 4.2 : -4.2)
-      const spotDistance = Math.hypot(spotX - pose.x, this.hubZ - pose.z)
+      // Firing spot: out in our own ALLIANCE ZONE, at the shooting distance.
+      const spot = this.shootingSpot()
+      const spotDistance = Math.hypot(spot.x - pose.x, spot.z - pose.z)
 
       // The launcher is locked outside the band, so drive back into it first.
       if (!inWindow || spotDistance > 2.2) {
-        this.moveTo(spotX, this.hubZ, pose, this.hubX, this.hubZ)
+        this.moveTo(spot.x, spot.z, pose, this.hubX, this.hubZ)
       } else {
         this.setCommand({
           forward: 0,
@@ -434,15 +501,26 @@ export class AiController {
     let dirX = dx / distance
     let dirZ = dz / distance
 
-    // Simple local avoidance: steer around the HUBs and TOWERs.
+    // Local avoidance: skirt the HUBs and TOWERs instead of pushing straight
+    // back from them. A purely radial push cancels the forward intent when the
+    // target is on the far side of a HUB — which is exactly the case for a robot
+    // driving from the NEUTRAL ZONE into its own ALLIANCE ZONE — so the robot
+    // would stall nose-on to the HUB and never reach a legal firing spot. Most of
+    // the push is tangential (around the obstacle) with a smaller radial nudge.
     for (const obstacle of this.obstacles) {
       const ox = pose.x - obstacle.x
       const oz = pose.z - obstacle.z
       const obstacleDistance = Math.hypot(ox, oz)
       if (obstacleDistance < obstacle.radius && obstacleDistance > 0.001) {
         const push = (obstacle.radius - obstacleDistance) / obstacle.radius
-        dirX += (ox / obstacleDistance) * push * 1.6
-        dirZ += (oz / obstacleDistance) * push * 1.6
+        const nx = ox / obstacleDistance
+        const nz = oz / obstacleDistance
+        const tx = -nz
+        const tz = nx
+        // Go around whichever side of the obstacle the current heading favours.
+        const side = Math.sign(dirX * tx + dirZ * tz) || 1
+        dirX += tx * side * push * 1.6 + nx * push * 0.45
+        dirZ += tz * side * push * 1.6 + nz * push * 0.45
       }
     }
 
@@ -504,8 +582,9 @@ export class AiController {
     // window keeps a margin so a cold wheel never gets a locked trigger.
     const aligned =
       error < this.tuning.aimToleranceRad &&
-      distance >= this.fireMinM &&
-      distance <= this.fireMaxM
+      distance >= this.legalShotMinM &&
+      distance <= this.legalShotMaxM &&
+      inAllianceZone(this.robot.team, pose.x)
     const warm = (this.robot.shooterRpm ?? 1) >= 0.8
     if (aligned && warm && pose.speedMs < 1.2) {
       this.fireHold += dt
