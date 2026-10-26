@@ -9,12 +9,16 @@ import { getRobotSpec } from '../robots/specs'
 import { ZONES } from '../game/fieldSpec'
 
 class FakeRobot implements AiRobotLike {
-  readonly team: TeamId = 'blue'
+  readonly team: TeamId
   readonly fuelCapacity = 8
   spec?: RobotSpec
   heldFuel = 0
   pose: RobotPose = { x: 0, z: 0, yaw: Math.PI / 2, speedMs: 0 }
   command: DriveCommand = { forward: 0, strafe: 0, omega: 0 }
+
+  constructor(team: TeamId = 'blue') {
+    this.team = team
+  }
 
   getPose(): RobotPose {
     return this.pose
@@ -237,6 +241,115 @@ describe('AiController', () => {
     const ai = new AiController(robot, REBUILT, 'normal')
     ai.update(1 / 60, world)
     expect(ai.getState()).toBe('climb')
+  })
+
+  it('needs its bumpers inside the zone before it fires near the line (G407)', () => {
+    const { robot, world } = createWorld()
+    const spec = getRobotSpec('turret-swerve')
+    robot.spec = spec
+    robot.heldFuel = robot.fuelCapacity
+    // Chassis centre is inside the painted zone, but its bumpers still hang
+    // over the line, so a launch right now would be a G407 MAJOR FOUL.
+    const limit = ZONES.allianceLineM + spec.lengthM / 2
+    robot.pose = { x: limit - 0.15, z: 0, yaw: -Math.PI / 2, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'hard')
+    const step = 1 / 60
+    let launched = false
+    let illegal = false
+    for (let i = 0; i < 300; i += 1) {
+      ai.update(step, world)
+      if (ai.wantsLaunch()) {
+        launched = true
+        if (robot.pose.x < limit) illegal = true
+        ai.clearLaunch()
+      }
+      integrate(robot, step)
+    }
+    expect(launched).toBe(true)
+    expect(illegal).toBe(false)
+    expect(robot.pose.x).toBeGreaterThanOrEqual(limit - 1e-6)
+  })
+
+  it('roams on its own side during AUTO instead of parking on the CENTER LINE (G403)', () => {
+    const { robot, world, setPiece } = createWorld()
+    setPiece(null)
+    robot.heldFuel = 0
+    robot.pose = { x: 6.0, z: 0, yaw: -Math.PI / 2, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'normal', { auto: true })
+    const step = 1 / 60
+    for (let i = 0; i < 600; i += 1) {
+      ai.update(step, world)
+      integrate(robot, step)
+    }
+    // Blue's half is +x, so the routine settles on its own side, never at x = 0.
+    expect(robot.pose.x).toBeGreaterThan(0.5)
+  })
+
+  it('backs away from a stationary opponent instead of pinning it (G418)', () => {
+    const robot = new FakeRobot('blue')
+    const opponent = new FakeRobot('red')
+    const match = new MatchController(REBUILT, true)
+    match.start()
+    const world: AiWorld = {
+      game: REBUILT,
+      match,
+      fuel: { nearestPiece: () => null },
+      robots: [robot, opponent],
+    }
+    robot.heldFuel = 8
+    // Too close to its own HUB to score from here, so the routine must drive out
+    // to its firing spot — straight through a parked opponent. Driving through
+    // would be a G418 pin, so it has to give way first.
+    robot.pose = { x: 4.6, z: 0, yaw: Math.PI / 2, speedMs: 1 }
+    opponent.pose = { x: 5.15, z: 0, yaw: 0, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'hard')
+    const step = 1 / 60
+    let maxGap = 0
+    for (let i = 0; i < 180; i += 1) {
+      ai.update(step, world)
+      integrate(robot, step)
+      maxGap = Math.max(
+        maxGap,
+        Math.hypot(robot.pose.x - opponent.pose.x, robot.pose.z - opponent.pose.z),
+      )
+    }
+    expect(maxGap).toBeGreaterThan(1.2)
+  })
+
+  it('stays out of the opponent TOWER keep-out in the last 30 seconds (G420)', () => {
+    const robot = new FakeRobot('red')
+    const opponent = new FakeRobot('blue')
+    const match = new MatchController(REBUILT, true)
+    match.start()
+    match.phase = 'endgame'
+    match.timeRemaining = 60
+    const tower = REBUILT.elements.find(
+      (element) => element.kind === 'tower' && element.team === 'blue',
+    )!
+    opponent.pose = { x: tower.x, z: tower.z, yaw: 0, speedMs: 0 }
+    const bait = { x: tower.x - 1.0, z: tower.z }
+    const world: AiWorld = {
+      game: REBUILT,
+      match,
+      fuel: { nearestPiece: () => bait },
+      robots: [robot, opponent],
+    }
+    robot.heldFuel = 0
+    robot.pose = { x: tower.x - 3.2, z: tower.z, yaw: 0, speedMs: 0 }
+    const ai = new AiController(robot, REBUILT, 'hard')
+    const step = 1 / 60
+    let minGap = Infinity
+    for (let i = 0; i < 300; i += 1) {
+      ai.update(step, world)
+      integrate(robot, step)
+      minGap = Math.min(
+        minGap,
+        Math.hypot(robot.pose.x - tower.x, robot.pose.z - tower.z),
+      )
+    }
+    // Bumper contact is about 0.5 m; 0.85 m keeps the buffer while collecting
+    // the FUEL staged beside the TOWER.
+    expect(minGap).toBeGreaterThan(0.85)
   })
 
   it('switches difficulty tuning without rebuilding', () => {

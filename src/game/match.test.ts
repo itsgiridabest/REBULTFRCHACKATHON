@@ -149,6 +149,61 @@ describe('MatchController', () => {
     expect(match.awardClimb('blue')).toBe(SCORING.tower.teleopLevel2)
     expect(match.canClimb('blue')).toBe(false)
   })
+
+  it('credits penalty points to the opposing alliance (§6.6)', () => {
+    const match = startMatch()
+    const before = match.scores.red
+    const foul = match.commitFoul('blue', 'G407')
+    expect(foul.points).toBe(15)
+    expect(match.scores.red).toBe(before + 15)
+    expect(match.foulPoints.red).toBe(15)
+    expect(match.foulPoints.blue).toBe(0)
+    // A foul never adds FUEL to the opponent's tally.
+    expect(match.fuelCounts.red).toBe(0)
+
+    const penalties = match.penalties()
+    expect(penalties.blue.minor).toBe(0)
+    expect(penalties.blue.major).toBe(1)
+    expect(penalties.blue.pointsAgainst).toBe(15)
+    expect(penalties.red.pointsFor).toBe(15)
+    expect(penalties.blue.committed[0]).toEqual({ id: 'G407', count: 1, points: 15 })
+  })
+
+  it('escalates a second yellow card to a red card', () => {
+    const match = startMatch()
+    match.commitFoul('red', 'G416')
+    expect(match.penalties().red.yellowCards).toBe(1)
+    expect(match.penalties().red.redCards).toBe(0)
+    match.commitFoul('red', 'G416')
+    expect(match.penalties().red.yellowCards).toBe(2)
+    expect(match.penalties().red.redCards).toBe(1)
+  })
+
+  it('clears the penalty ledger on reset', () => {
+    const match = startMatch()
+    match.commitFoul('blue', 'G420')
+    match.reset()
+    expect(match.scores.red).toBe(0)
+    expect(match.foulPoints.red).toBe(0)
+    expect(match.penalties().blue.major).toBe(0)
+  })
+
+  it('opens a 3 s review window after the buzzer and still assesses FUEL in it', () => {
+    const match = startMatch()
+    match.update(20 + 10 + 25 * 4 + 30)
+    expect(match.phase).toBe('review')
+    expect(match.assessing).toBe(true)
+    expect(match.phaseLabel()).toBe('UNDER REVIEW')
+    // FUEL crossing the rim in the window still counts (§6.5).
+    expect(match.scoreFuel('red')).toBe(SCORING.fuelPoints)
+    // ...and TOWER points are not awarded after time has expired.
+    expect(match.canClimb('red')).toBe(false)
+
+    match.update(SCORING.deactivationGraceS)
+    expect(match.phase).toBe('complete')
+    expect(match.assessing).toBe(false)
+    expect(match.scoreFuel('red')).toBe(0)
+  })
 })
 
 describe('TOWER scoring values (manual Table 6-4)', () => {

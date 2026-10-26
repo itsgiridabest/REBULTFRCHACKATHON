@@ -1,8 +1,9 @@
+import type { TeamPenalties } from '../game/penalties'
 import type { GameMode, Snapshot, TeamId } from '../sim/types'
 import { GAME_MODES, MODE_INFO } from '../sim/types'
 import { AI_DIFFICULTY_ORDER, AI_TUNING, type AiDifficulty } from '../sim/ai'
 import { ROBOT_SPECS, getRobotSpec } from '../robots/specs'
-import type { ScoreBreakdown } from '../sim/presentation'
+import { RANKING_POINTS, type RankingPointStatus, type ScoreBreakdown } from '../sim/presentation'
 import { openingRise, shootingBand } from '../sim/ballistics'
 
 const CONTROL_ROWS: Array<[string, string]> = [
@@ -39,9 +40,11 @@ function BreakdownRow({
 function AllianceBreakdown({
   team,
   breakdown,
+  fouls,
 }: {
   team: TeamId
   breakdown: ScoreBreakdown
+  fouls: TeamPenalties
 }) {
   return (
     <div className={`breakdown-card breakdown-${team}`}>
@@ -60,9 +63,91 @@ function AllianceBreakdown({
         value={breakdown.teleopPoints}
       />
       <BreakdownRow label="TOWER" detail="climb award" value={breakdown.towerPoints} />
+      <BreakdownRow
+        label="PENALTY POINTS"
+        detail={`${fouls.minor} MIN · ${fouls.major} MAJ by the opponent`}
+        value={breakdown.foulPoints}
+      />
+      <div className="breakdown-fouls">
+        <span>
+          FOULS COMMITTED {fouls.minor} MIN · {fouls.major} MAJ
+        </span>
+        <span>{fouls.pointsAgainst} PTS HANDED OVER</span>
+        {fouls.yellowCards > 0 ? (
+          <span className="card-chip is-yellow">YELLOW CARD</span>
+        ) : null}
+        {fouls.redCards > 0 ? <span className="card-chip is-red">RED CARD</span> : null}
+      </div>
       <div className="breakdown-total">
         <span>TOTAL</span>
         <strong>{breakdown.total}</strong>
+      </div>
+    </div>
+  )
+}
+
+function RankingChip({
+  id,
+  label,
+  achieved,
+  value,
+}: {
+  id: string
+  label: string
+  achieved: boolean
+  value: string
+}) {
+  return (
+    <span
+      className={`rank-chip ${achieved ? 'is-earned' : ''}`}
+      data-testid={`rank-${id}`}
+      title={`${label} ranking point`}
+    >
+      <strong>{label}</strong>
+      <small>{value}</small>
+    </span>
+  )
+}
+
+/** ENERGIZED / SUPERCHARGED / TRAVERSAL progress, per Table 6-4. */
+function RankingStrip({ team, ranking }: { team: TeamId; ranking: RankingPointStatus }) {
+  return (
+    <div className={`ranking-card ranking-${team}`}>
+      <header>
+        <span className="breakdown-dot" aria-hidden="true" />
+        {team.toUpperCase()} RANKING POINTS
+      </header>
+      <div className="ranking-chips">
+        <RankingChip
+          id={`energized-${team}`}
+          label="ENERGIZED"
+          achieved={ranking.energized}
+          value={
+            ranking.energized
+              ? `${RANKING_POINTS.energizedFuel} FUEL`
+              : `${Math.max(0, RANKING_POINTS.energizedFuel - ranking.fuel)} FUEL TO GO`
+          }
+        />
+        <RankingChip
+          id={`supercharged-${team}`}
+          label="SUPERCHARGED"
+          achieved={ranking.supercharged}
+          value={
+            ranking.supercharged
+              ? `${RANKING_POINTS.superchargedFuel} FUEL`
+              : `${Math.max(0, RANKING_POINTS.superchargedFuel - ranking.fuel)} FUEL TO GO`
+          }
+        />
+        <RankingChip
+          id={`traversal-${team}`}
+          label="TRAVERSAL"
+          achieved={ranking.traversal}
+          value={
+            ranking.traversal
+              ? `${RANKING_POINTS.traversalTowerPoints} TWR`
+              : `${Math.max(0, RANKING_POINTS.traversalTowerPoints - ranking.towerPoints)} TWR TO GO`
+          }
+        />
       </div>
     </div>
   )
@@ -509,9 +594,9 @@ export function ResultsScreen({
         </div>
 
         <div className="breakdown-grid">
-          <AllianceBreakdown team="red" breakdown={red} />
+          <AllianceBreakdown team="red" breakdown={red} fouls={snapshot.penalties.red} />
           {snapshot.mode === 'match' ? (
-            <AllianceBreakdown team="blue" breakdown={blue} />
+            <AllianceBreakdown team="blue" breakdown={blue} fouls={snapshot.penalties.blue} />
           ) : (
             <div className="breakdown-card breakdown-summary">
               <header>MATCH SUMMARY</header>
@@ -535,6 +620,13 @@ export function ResultsScreen({
               </div>
             </div>
           )}
+        </div>
+
+        <div className="ranking-grid" data-testid="ranking-points">
+          <RankingStrip team="red" ranking={snapshot.ranking.red} />
+          {snapshot.mode === 'match' ? (
+            <RankingStrip team="blue" ranking={snapshot.ranking.blue} />
+          ) : null}
         </div>
 
         <div className="result-stats">

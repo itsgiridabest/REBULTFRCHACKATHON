@@ -11,7 +11,10 @@ the clock or an AI opponent.
 **Current milestone: v0.12 (in progress) — online multiplayer.** The room layer is in: five-character
 room codes, a Supabase Realtime transport that works on the static Vercel deployment, validated
 presence and host/guest pairing rules with a dual-ready gate. The host-authoritative match stream
-and lobby screens are next; see [Online multiplayer](#online-multiplayer-foundation).
+and lobby screens are next; see [Online multiplayer](#online-multiplayer-foundation). Alongside
+that, v0.12 adds the match-rules layer: MINOR and MAJOR fouls with cards, the G407 zone rule
+applied to every launch, geometric pinning and TOWER-protection calls, and a 3-second post-buzzer
+review window before scores are final — see [Penalties and match review](#penalties-and-match-review).
 
 Built on **v0.11 — the visual asset rebuild**. Every field element is modelled to the published
 2026 REBUILT dimensions, re-measured from the exported `FE-2026 REBUILT Playing Field.step`
@@ -119,10 +122,12 @@ wide drum while a turret places ~3 per second.
 | G | Toggle the 1 m development grid |
 | M | Mute / unmute the synthesized arena cues |
 
-The HUD is a broadcast-style scoreboard: alliance scores with AUTO/TELEOP/TOWER splits, the match
-clock and period, a proportional match timeline (AUTO / TRANSITION / four SHIFTS / END GAME),
-HUB light states, FUEL held and on field, speed, heading, position, climb progress, AI
-difficulty, FPS and simulation status. A 3-second field-ready countdown precedes every match.
+The HUD is a broadcast-style scoreboard: alliance scores with AUTO/TELEOP/TOWER/foul splits,
+minor and major foul counts with YELLOW/RED card chips, ranking-point progress, the match clock
+and period, a proportional match timeline (AUTO / TRANSITION / four SHIFTS / END GAME), HUB
+light states, FUEL held and on field, speed, heading, position, climb progress, AI difficulty,
+FPS and simulation status. A 3-second field-ready countdown precedes every match, and
+`MATCH UNDER REVIEW` replaces the clock during the post-buzzer assessment window.
 
 The telemetry panel also carries live shooter state: flywheel percentage, solved hood angle,
 distance to your HUB, the scoring band that the *current* flywheel speed can reach, turret angle
@@ -173,9 +178,10 @@ Shots are projectiles, not homing darts:
   band and nothing leaves the launcher, the HUD reads `FIRE LOCKED`, and a short toast tells you
   to move in. Close to the HUB the shot is not locked — the wheel throttles down and the ball
   drops through — so holding F through a drive-by keeps firing. The range gate is a simulator
-  rule (real robots can fire from anywhere); the *zone* gate is not — manual G407 only permits a
-  launch while the bumpers are at least partly inside the robot's ALLIANCE ZONE, and the AI obeys
-  it by driving back into its own zone before firing.
+  rule (real robots can fire from anywhere). The *zone* gate is a real rule: G407 only permits a
+  launch while the bumpers are at least partly inside the robot's ALLIANCE ZONE. The AI obeys it
+  by driving back into its own zone before firing; the player is not locked out, so a shot from
+  the neutral zone still leaves the launcher and costs a 15-point MAJOR FOUL instead.
 - **Lead while driving.** The ball inherits the launcher's velocity, so the turret aims at the HUB
   pulled back along that motion by the ball's *damped* travel time. A turret tracks the HUB in
   world space and therefore only carries the chassis translation; a fixed launcher is bolted on,
@@ -285,14 +291,19 @@ simplified approximation and is **not competition-accurate**.
 | TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP at |z| = 3.284 m | GE-26200, §5.6 |
 | DEPOT | 0.686 m × 1.067 m staging bin (27.00 × 42.00 in) flat on the carpet against the ALLIANCE WALL | §5.7 |
 | TOWER | 1.194 m deep (47.00 in) × 1.251 m wide (49.25 in) × 1.988 m tall (78.25 in), rungs at 0.686 / 1.143 / 1.6 m (27 / 45 / 63 in) | §5.8 |
+| Driver stations | Three per ALLIANCE WALL: a 0.935 m (36.8 in) diamond-plate base under a 1.067 × 1.829 m (42 × 72 in) clear sheet, a top rail, and a 0.152 m (6 in) sponsor panel whose top is 1.090 m (42.9 in) above the carpet. The TOWER is integrated into each wall **between Station 2 and Station 3** (§5.8), so two stations sit on one side of it and one on the other; the OUTPOST fills the other corner. Station 2 carries the match timer | §5.9.1, §5.8 |
+| End symmetry | The two ends are the same assembly **turned 180°**, not mirrored: BLUE's tower, outpost and stations are the negation of RED's. Every polycarbonate pane faces the field, so both long guardrails and both alliance walls read the same | FE-2026 |
 | OUTPOST | 0.977 m × 1.432 m footprint (38.45 × 56.37 in), 1.985 m tall (78.13 in), 15° chute outside the ALLIANCE WALL | §5.9.2 |
 | FUEL | 0.15 m (5.91 in) diameter, 0.215 kg yellow high-density foam sphere | §5.10.1 |
 | Staging | 504 official: 24 per DEPOT, 24 per OUTPOST chute, up to 8 preloaded per robot, 360–408 in the 5.23 × 1.83 m (206 × 72 in) neutral corral split by a 2 in centre divider. Simulator: 240 total (24 / 24 / 192 incl. preloads), staged as two 96-piece halves either side of the CENTER LINE | §6.3.4 |
 | Match | 20 s AUTO + 10 s TRANSITION + 4×25 s SHIFTS + 30 s END GAME = 2:40 | §6.4 |
 | Audio cues | match start, buzzer, three bells, shift “power up”, steam whistle, buzzer | §5.12 Table 5-4 |
 | HUB scoring | 1 pt per FUEL in an active HUB; 0 in an inactive HUB, but assessment continues for 3 s after the HUB deactivates (processing window) | §6.5, §6.5.3 |
-| Launch rule | G407: a ROBOT may only launch FUEL into its HUB while its BUMPERS are partially or fully inside its ALLIANCE ZONE (MAJOR FOUL). The simulator enforces it for the AI and paints the legal firing band on the carpet | §7.4.2 |
+| Launch rule | G407: a ROBOT may only launch FUEL into its HUB while its BUMPERS are partially or fully inside its ALLIANCE ZONE (MAJOR FOUL). The AI never attempts an illegal launch; the player is allowed to and pays the 15 points. The legal firing band is painted around each HUB | §7.4.2 |
+| Penalties | MINOR FOUL 5 points, MAJOR FOUL 15 points, credited to the **opposing** alliance. Ten rules are called, from G403 (AUTO center line) to G420 (TOWER protection); see [Penalties and match review](#penalties-and-match-review) | §6.6 Table 6-6, §7 |
+| Post-buzzer review | FUEL still in flight is assessed for 3 s after the buzzer, shown as `MATCH UNDER REVIEW`, before results are final | §6.5 |
 | TOWER scoring | 15 AUTO L1; 10/20/30 TELEOP L1/L2/L3 | §6.5.3 |
+| Ranking points | ENERGIZED 100 FUEL, SUPERCHARGED 360 FUEL, TRAVERSAL 50 TOWER points (regional/district values) | §6.5.3 Table 6-4 |
 | Challenge target | 100 points ≈ the ENERGIZED ranking-point FUEL threshold (simulator benchmark) | §6.5 |
 
 Implemented lifecycle:
@@ -310,13 +321,17 @@ Implemented lifecycle:
    before deactivation. Ties choose red deterministically (real FMS chooses at random).
 4. **END GAME** (0:30) — both HUBs lit. Dock in your TOWER zone and hold still for 2.5 s
    to score the simulated mid-rung climb (20 pts).
-5. **COMPLETE** — buzzer, final score with AUTO/TELEOP/TOWER breakdown, replay or return.
+5. **UNDER REVIEW** (3 s) — the buzzer sounds and the clock stops at 0:00, but FUEL still in flight keeps being assessed for three seconds (§6.5), the way the FMS waits before it finalizes a match. The display reads `MATCH UNDER REVIEW` and driver input is frozen.
+6. **COMPLETE** — final score with the AUTO/TELEOP/TOWER/penalty breakdown and ranking-point chips, replay or return.
 
 The AI plays to the same rulebook: it only fires with its bumpers inside its own ALLIANCE ZONE
-(G407), holds FUEL through an inactive HUB instead of dumping it, stays on its own half during
-AUTO (G403), spends its preload first, and leaves for the TOWER late in END GAME only when the
-climb is worth more than the FUEL still in the hopper. A blocked robot reverses out and
-blacklists the piece it could not reach instead of grinding a wall for the rest of the match.
+(G407), holds FUEL through an inactive HUB instead of dumping it, keeps its targets on its own
+half during AUTO so it never completely crosses the CENTER LINE (G403), spends its preload
+first, and leaves for the TOWER late in END GAME only when the climb is worth more than the FUEL
+still in the hopper. If it happens to be leaning on an opponent it backs off before the 3-second
+G418 pinning limit, and in the final 30 seconds it steers around an opponent parked on its
+TOWER rather than drawing a G420 MAJOR FOUL. A blocked robot reverses out and blacklists the
+piece it could not reach instead of grinding a wall for the rest of the match.
 
 Simplifications:
 
@@ -344,7 +359,53 @@ Simplifications:
 - Climbing is a stationary dock in the TOWER zone, not a rung-by-rung climbing mechanism.
 - Arena audio is synthesized (no FMS recordings): countdown beeps, a rising start cue, buzzer,
   three bells, shift pop, steam whistle and climb chime. Audio can be muted with M.
-- No penalties, human players, human FUEL feeding, AMP, co-opertition or ranking points.
+- Penalties are called from geometry, not by a referee: contact distance and closing speed stand
+  in for "initiating contact", and the 3-second pin timer is simulated rather than judged. G415
+  (extended component), G416 damage and G417 entanglement are represented only by the high-speed
+  ramming check — the simulator cannot model a bent intake or a tipped robot. See
+  [Penalties and match review](#penalties-and-match-review) for what *is* implemented.
+- Ranking points are computed from the same thresholds the scoreboard uses (100 / 360 FUEL and
+  50 TOWER points), but with 240 FUEL staged rather than 504, SUPERCHARGED is reachable only in
+  principle.
+- No human players, human FUEL feeding, AMP or co-opertition.
+
+## Penalties and match review
+
+The scorekeeper tracks the 2026 penalty types rather than a single "foul" bucket. A **MINOR
+FOUL** is worth **5 points** and a **MAJOR FOUL** is worth **15 points**, and every penalty point
+is credited to the **opposing** alliance's MATCH total (§6.6, Table 6-6). Fouls are reported
+beside the FUEL and TOWER components, never inside them, which is how FRC-Events splits "Fouls
+Committed" from "Foul Points".
+
+| Rule | What is called | Penalty |
+| --- | --- | --- |
+| G403 | A robot completely crosses the CENTER LINE with its bumpers during AUTO | MAJOR FOUL, plus another MAJOR FOUL for each contact with an opponent while across |
+| G405 | FUEL driven out of the playing field | MINOR FOUL; repeated instances escalate to a MAJOR FOUL |
+| G407 | Launching FUEL into your HUB while wholly outside your ALLIANCE ZONE | MAJOR FOUL (the FUEL still counts, so the shot is a net loss) |
+| G418 | Preventing an opponent from moving by contact for more than 3 s | MINOR FOUL, then a MAJOR FOUL for every further 3 s |
+| G420 | Contacting an opponent robot that is on its TOWER in the final 30 s | MAJOR FOUL |
+| G416 | Deliberate high-speed ramming | MAJOR FOUL plus a YELLOW CARD |
+
+Cards follow the event rules: a YELLOW CARD is a warning that carries forward, and a second
+yellow in the same match becomes a **RED CARD**. Cards are recorded and shown next to the alliance
+on the scoreboard and results screen. The simulator does not apply a RED CARD's disqualification
+(0 MATCH points) — that is a tournament decision, not a match mechanic.
+
+After the buzzer the match does not end instantly. FUEL that is already in flight is assessed for
+**3 seconds** (§6.5), which is why a shot released at 0:00 can still score; the clock stops, the
+HUD shows `MATCH UNDER REVIEW`, and the results screen appears once that window closes. TOWER
+points are part of the same assessment.
+
+Ranking points are displayed using the regional/district thresholds from Table 6-4:
+**ENERGIZED** at 100 FUEL in active HUBs, **SUPERCHARGED** at 360 FUEL and **TRAVERSAL** at 50
+TOWER points, alongside 3 RPs for a win and 1 for a tie.
+
+The player is never locked out of an illegal action — a real robot can always shoot from the
+neutral zone. What the simulator does instead is enforce the consequence: the launch happens, the
+FUEL can still score, and the 15 penalty points go to the opponent with a `MAJOR FOUL` banner.
+The AI, which is meant to be a clean opponent, will not commit a foul at all: it drives back into
+its own ALLIANCE ZONE before firing, never completely crosses the CENTER LINE in AUTO, backs off
+instead of pinning, and gives a TOWER-protected robot room in the last 30 seconds.
 
 ## AI opponent
 
@@ -395,7 +456,8 @@ src/
     input.ts              Keyboard state and edge-triggered actions
     scene.ts              Renderer, tone mapping, shadows, lights, disposal
   game/
-    match.ts              Match lifecycle, clock, HUB shifts, scoring, outcome
+    match.ts              Match lifecycle, clock, HUB shifts, scoring, fouls, outcome
+    penalties.ts          Foul catalogue, penalty values and the per-alliance ledger
     types.ts              Season-agnostic game definition schema
     rebuilt.ts            REBUILT 2026 data (field, pieces, timing, scoring)
   robots/specs.ts         Three robot configurations plus the AI spec
@@ -548,7 +610,7 @@ These were reviewed for presentation and mechanics, not copied:
 
 - `npm run typecheck` — passed.
 - `npm run lint` — passed.
-- `npm test` — **97 tests passed**:
+- `npm test` — **130 tests passed**:
   - formatting helpers;
   - Rapier drivetrain acceleration, top speed, braking, coasting, strafe, yaw limit, wall
     collision and tank no-strafe behaviour;
@@ -604,6 +666,13 @@ These were reviewed for presentation and mechanics, not copied:
     centre 158.60 in from its ALLIANCE WALL, the BUMP's 44.40 x 73.00 in footprint with its 6.56 in
     crest, 0.61 in lip and a 15° ramp, the TRENCH's 65.65 in span with a 50.34 x 22.25 in underpass
     between the BUMP and the guardrail;
+  - the penalty layer: MINOR/MAJOR values, points credited to the opponent, foul tallies and card
+    accumulation, the ledger cleared on reset, and the 3-second review window still assessing FUEL
+    after the buzzer;
+  - rule compliance in the opponent brain: no launch until the bumpers are a full chassis length
+    inside the ALLIANCE ZONE, AUTO roaming that stays off the CENTER LINE, backing away from a
+    stationary opponent instead of pinning it, and a keep-out around an opponent parked on its
+    TOWER in END GAME;
   - the online foundation: room codes (alphabet, normalisation, topic and share links), Supabase
     config validation (project URL, publishable/anon fallback, secret-key rejection) and the
     host/guest pairing rules (slots, dual readiness, start authority, duplicate-role conflicts).
@@ -629,6 +698,12 @@ bodies, static field), so rendering is expected to be the limiting factor.
 
 - One AI opponent on the Turret spec; no defensive play, passing or alliance-level strategy,
   and no robot-to-robot coordination.
+- Fouls are detected geometrically, not judged: pinning is a distance-and-speed timer rather than
+  a referee's call, and G415 extended-component contact, G416 damage and G417 entanglement have no
+  mechanical model. A ram is called from closing speed alone, and there is no disabled robot or
+  replay review.
+- Penalty points and cards exist for a single match; there is no event-level card carry-over
+  between matches, no qualification ranking and no playoff alliance logic.
 - The turret has no slew-rate limit: it snaps to the solved heading instantly, and the visual
   bearing only eases at 12 s⁻¹. Real bearings took a fraction of a second to swing 150°.
 - The AI drives to a fixed firing spot and uses simple steering avoidance rather than a full

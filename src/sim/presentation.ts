@@ -86,6 +86,9 @@ export function phaseDuration(game: GameDefinition, phase: MatchPhase): number {
       return timing.shiftS
     case 'endgame':
       return timing.endgameS
+    case 'review':
+      // The post-buzzer assessment window, not match time (§6.5).
+      return SCORING.deactivationGraceS
     default:
       return 0
   }
@@ -109,7 +112,7 @@ export function hubActiveAt(
   team: TeamId,
   autoWinner: TeamId,
 ): boolean {
-  if (phase === 'none' || phase === 'complete') return false
+  if (phase === 'none' || phase === 'complete' || phase === 'review') return false
   if (phase === 'auto' || phase === 'transition' || phase === 'endgame') return true
   const index = shiftIndex(phase)
   if (index < 0) return false
@@ -133,6 +136,9 @@ export function hubScoresAt(
   autoWinner: TeamId,
 ): boolean {
   if (hubActiveAt(game, phase, timeRemaining, team, autoWinner)) return true
+  // Both HUBs keep assessing FUEL that is already in flight through the 3 s
+  // post-buzzer window, even though the lights are out by then (§6.5).
+  if (phase === 'review') return true
   const index = shiftIndex(phase)
   if (index < 0) return false
   const elapsed = Math.max(0, phaseDuration(game, phase) - Math.max(0, timeRemaining))
@@ -264,8 +270,8 @@ export function timelineProgress(
   const segments = timelineFor(game, autoWinner)
   const totalSeconds = segments.reduce((sum, segment) => sum + segment.seconds, 0)
   const fallback = { segmentIndex: -1, elapsed: 0, segmentFraction: 0, fraction: 0, totalSeconds }
-  if (phase === 'none' || phase === 'complete') {
-    return phase === 'complete' ? { ...fallback, fraction: 1 } : fallback
+  if (phase === 'none' || phase === 'complete' || phase === 'review') {
+    return phase === 'none' ? fallback : { ...fallback, fraction: 1 }
   }
   const index = segments.findIndex((segment) => segment.id === phase)
   if (index < 0) return fallback
@@ -288,14 +294,22 @@ export interface ScoreBreakdown {
   autoPoints: number
   teleopPoints: number
   towerPoints: number
+  /** Penalty points collected from the opponent's fouls (§6.6). */
+  foulPoints: number
   total: number
 }
 
+/**
+ * Match score components. Penalty points are part of the MATCH total but are
+ * kept separate from FUEL and TOWER, exactly as FRC-Events splits "Fouls
+ * Committed" from "Foul Points".
+ */
 export function scoreBreakdown(
   game: GameDefinition,
   fuelCount: number,
   autoFuel: number,
   towerPoints: number,
+  foulPoints = 0,
 ): ScoreBreakdown {
   const auto = Math.max(0, Math.min(fuelCount, autoFuel))
   const teleop = Math.max(0, fuelCount - auto)
@@ -305,8 +319,49 @@ export function scoreBreakdown(
     autoPoints: auto * game.hub.points,
     teleopPoints: teleop * game.hub.points,
     towerPoints,
-    total: auto * game.hub.points + teleop * game.hub.points + towerPoints,
+    foulPoints,
+    total: auto * game.hub.points + teleop * game.hub.points + towerPoints + foulPoints,
   }
+}
+
+/**
+ * 2026 ranking-point thresholds (Table 6-4, regional/district events):
+ * ENERGIZED at 100 FUEL scored in active HUBs, SUPERCHARGED at 360, and
+ * TRAVERSAL at 50 TOWER points. A win is 3 RPs and a tie is 1; those are match
+ * outcomes, not thresholds, so they live in the results screen.
+ */
+export const RANKING_POINTS = {
+  energizedFuel: 100,
+  superchargedFuel: 360,
+  traversalTowerPoints: 50,
+} as const
+
+export interface RankingPointStatus {
+  /** FUEL counted in active HUBs. */
+  fuel: number
+  /** TOWER points scored. */
+  towerPoints: number
+  energized: boolean
+  supercharged: boolean
+  traversal: boolean
+  /** The next threshold this alliance is chasing, for the HUD readout. */
+  next: 'ENERGIZED' | 'SUPERCHARGED' | null
+  /** FUEL still needed for that next threshold. */
+  remaining: number
+}
+
+export function rankingPointStatus(fuel: number, towerPoints: number): RankingPointStatus {
+  const energized = fuel >= RANKING_POINTS.energizedFuel
+  const supercharged = fuel >= RANKING_POINTS.superchargedFuel
+  const traversal = towerPoints >= RANKING_POINTS.traversalTowerPoints
+  const next = supercharged ? null : energized ? 'SUPERCHARGED' : 'ENERGIZED'
+  const remaining =
+    next === 'SUPERCHARGED'
+      ? Math.max(0, RANKING_POINTS.superchargedFuel - fuel)
+      : next === 'ENERGIZED'
+        ? Math.max(0, RANKING_POINTS.energizedFuel - fuel)
+        : 0
+  return { fuel, towerPoints, energized, supercharged, traversal, next, remaining }
 }
 
 /** Short label for the driver-station sign: A, T, R, B, E. */
@@ -314,7 +369,7 @@ export function phaseSignLabel(phase: MatchPhase, redActive: boolean, blueActive
   if (phase === 'auto') return 'A'
   if (phase === 'transition') return 'T'
   if (phase === 'endgame') return 'E'
-  if (phase === 'complete' || phase === 'none') return '—'
+  if (phase === 'complete' || phase === 'none' || phase === 'review') return '—'
   if (redActive && blueActive) return 'R+B'
   return redActive ? 'R' : blueActive ? 'B' : '—'
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { FieldElement, GameDefinition } from '../game/types'
+import { inAllianceZone } from '../game/fieldSpec'
 import type { Robot } from './robot'
 import type { ShotStatus, TeamId } from './types'
 import { FIELD_BOUNDS } from './types'
@@ -34,6 +35,8 @@ interface FuelBall {
   prevZ: number
   /** HUB that processed this FUEL; it re-enters through that HUB's exits. */
   exitTeam: TeamId | null
+  /** Set once this shot has been reported as leaving the FIELD (G405). */
+  outOfField: boolean
 }
 
 export interface StagedPiece {
@@ -51,6 +54,11 @@ export interface FuelCallbacks {
   onInactive: (team: TeamId) => void
   onLaunch?: (team: TeamId) => void
   onCollect?: (team: TeamId) => void
+  /**
+   * Called once when a launched piece leaves the playing area, i.e. FUEL out of
+   * the FIELD (§7 G405, a MINOR FOUL for the alliance that put it there).
+   */
+  onOutOfField?: (team: TeamId) => void
 }
 
 function mulberry32(seed: number): () => number {
@@ -233,6 +241,7 @@ export class FuelManager {
       prevY: spawn.y,
       prevZ: spawn.z,
       exitTeam: null,
+      outOfField: false,
     }
   }
 
@@ -365,6 +374,13 @@ export class FuelManager {
         Math.abs(position.z) > Math.abs(FIELD_BOUNDS.maxZ) + 0.6 ||
         position.y < -0.5
       ) {
+        // A launched piece outside the playing area is FUEL out of the FIELD
+        // (§7 G405). Report it once per piece, before the normal recycle; held,
+        // processing and queued pieces never reach this branch as shots.
+        if (ball.mode === 'shot' && ball.owner && !ball.outOfField) {
+          ball.outOfField = true
+          this.callbacks.onOutOfField?.(ball.owner)
+        }
         this.queueRespawn(ball, 1.2)
         continue
       }
@@ -634,6 +650,7 @@ export class FuelManager {
     ball.respawnIn = 0
     ball.shotTime = 0
     ball.exitTeam = null
+    ball.outOfField = false
 
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x: muzzleX, y: MUZZLE_Y, z: muzzleZ }, true)
@@ -751,6 +768,12 @@ export class FuelManager {
         angleDeg: (angle * 180) / Math.PI,
         minRangeM: band.minM,
         maxRangeM: band.maxM,
+        // §7 G407: a launch is only legal while the bumpers are partially or
+        // fully inside the robot's own ALLIANCE ZONE, so the test allows half a
+        // chassis of overhang past the tape. The trigger is never locked for it —
+        // a real robot can always shoot from anywhere — the rules layer is what
+        // turns an illegal launch into a MAJOR FOUL.
+        legalZone: inAllianceZone(robot.team, pose.x, robot.spec.lengthM / 2),
       },
       velocity: {
         // The ball leaves the mouth with the launcher's speed plus whatever the
@@ -791,6 +814,7 @@ export class FuelManager {
       ball.respawnIn = 0
       ball.shotTime = 0
       ball.exitTeam = null
+      ball.outOfField = false
       ball.body.setEnabled(true)
       ball.body.setTranslation({ x: spawn.x, y: spawn.y, z: spawn.z }, true)
       ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
@@ -817,6 +841,7 @@ export class FuelManager {
     ball.owner = null
     ball.respawnIn = 0
     ball.shotTime = 0
+    ball.outOfField = false
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x, y, z }, true)
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)

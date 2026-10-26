@@ -1,6 +1,8 @@
 import type { GameDefinition } from '../game/types'
+import type { PenaltyState } from '../game/penalties'
 import type {
   HubLightState,
+  RankingPointStatus,
   ScoreBreakdown,
   TimelineProgress,
   TimelineSegment,
@@ -79,6 +81,12 @@ export interface ShotStatus {
   minRangeM: number
   /** Furthest distance with a scoring arc at full flywheel speed. */
   maxRangeM: number
+  /**
+   * False when the robot's bumpers are wholly outside its own ALLIANCE ZONE, so
+   * a launch right now would be a G407 MAJOR FOUL. The trigger is still free (a
+   * real robot can always shoot); the rules layer is what reacts.
+   */
+  legalZone: boolean
 }
 
 /**
@@ -133,6 +141,8 @@ export type MatchPhase =
   | 'shift3'
   | 'shift4'
   | 'endgame'
+  /** Post-buzzer assessment window before results are final (§6.5). */
+  | 'review'
   | 'complete'
 
 export type MatchOutcome = 'in-progress' | 'win' | 'loss' | 'tie' | 'complete'
@@ -207,6 +217,14 @@ export interface Snapshot {
   scoreLimit: number
   autoFuel: { red: number; blue: number }
   towerPoints: { red: number; blue: number }
+  /** Penalty points collected from the opponent's fouls. */
+  foulPoints: { red: number; blue: number }
+  /** Per-alliance foul bookkeeping: counts, points, cards. */
+  penalties: PenaltyState
+  /** True during the 3 s post-buzzer assessment window ("UNDER REVIEW"). */
+  reviewing: boolean
+  /** ENERGIZED / SUPERCHARGED / TRAVERSAL progress for each alliance. */
+  ranking: Record<TeamId, RankingPointStatus>
   opponentPresent: boolean
   stats?: MatchStatsView
 }

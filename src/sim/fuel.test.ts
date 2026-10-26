@@ -656,6 +656,95 @@ describe('FuelManager', () => {
     world.free()
   })
 
+  it('flags a launch from outside the ALLIANCE ZONE (G407)', () => {
+    const { world, scene, field, robot } = createWorld()
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 1,
+      onInactive: () => undefined,
+    })
+
+    // Dead on the CENTER LINE: red's ALLIANCE ZONE starts at x = -4.2418 m, so
+    // no part of the robot is in it and a launch right now is a MAJOR FOUL.
+    robot.body.setTranslation({ x: 0, y: 0.16, z: 0 }, true)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) },
+      true,
+    )
+    expect(fuel.shotStatus(robot).legalZone).toBe(false)
+
+    // Parked behind its own HUB, inside the zone: the same launcher is legal.
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
+    expect(fuel.shotStatus(robot).legalZone).toBe(true)
+
+    // The flag is about position only: a cold wheel and a launcher pointed away
+    // from the HUB do not make a legal stance illegal.
+    robot.shooterRpm = 0.3
+    robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+    expect(fuel.shotStatus(robot).legalZone).toBe(true)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('reports FUEL that leaves the field (G405)', () => {
+    const { world, scene, field, robot } = createWorld('dumper-swerve')
+    const ejected: string[] = []
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 0,
+      onInactive: () => undefined,
+      onOutOfField: (team) => ejected.push(team),
+    })
+    expect(fuel.preload(robot, 4)).toBe(4)
+
+    // In its own zone but facing straight across the field (+z) with a fixed
+    // hood: the drum throws the volley over the 20 in guardrail and out of the
+    // playing area, which is exactly the miss G405 covers.
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
+    robot.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+    robot.shooterRpm = 1
+    expect(fuel.tryLaunch(robot)).toBe(true)
+
+    runShot(world, fuel, robot, 300)
+
+    expect(ejected.length).toBeGreaterThan(0)
+    expect(ejected.every((team) => team === 'red')).toBe(true)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('does not report a shot that lands in the HUB as out of the field', () => {
+    const { world, scene, field, robot } = createWorld()
+    let ejected = 0
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: () => 1,
+      onInactive: () => undefined,
+      onOutOfField: () => {
+        ejected += 1
+      },
+    })
+    expect(fuel.preload(robot, 1)).toBe(1)
+    robot.body.setTranslation({ x: RED_HUB.x - 3.76, y: 0.16, z: 0 }, true)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) },
+      true,
+    )
+    robot.shooterRpm = 1
+    expect(fuel.tryLaunch(robot)).toBe(true)
+
+    runShot(world, fuel, robot, 300)
+    expect(ejected).toBe(0)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
   it('places every staged piece inside the field, with chutes above the carpet', () => {
     const points = stagePieces(REBUILT)
     expect(points).toHaveLength(REBUILT.piece.count)

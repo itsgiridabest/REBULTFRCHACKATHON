@@ -6,7 +6,7 @@ import {
   TRENCH_CLEAR_HEIGHT_M,
   TRENCH_CLEAR_WIDTH_M,
 } from '../game/rebuilt'
-import { DRIVER_STATION, GUARDRAIL, HUB, MARKINGS, ZONES } from '../game/fieldSpec'
+import { DRIVER_STATION, DRIVER_STATIONS_Z_M, GUARDRAIL, HUB, MARKINGS, ZONES } from '../game/fieldSpec'
 import type { TeamId } from './types'
 import type { HubLightState } from './presentation'
 
@@ -382,10 +382,34 @@ export function buildField(
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  // A pane of polycarbonate has a front and a back, and both are lit differently:
+  // the front face catches the arena lights and shows a highlight, the back face
+  // reads flat. Build every pane with its front turned toward the field, so the
+  // two long guardrails and the two alliance walls match instead of one of each
+  // pair sitting back-to-front. PlaneGeometry's front face is +z, so the yaw is
+  // picked from the requested inward direction.
+  const addPane = (
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    z: number,
+    normalX: -1 | 0 | 1,
+    normalZ: -1 | 0 | 1,
+  ): THREE.Mesh => {
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), glassMaterial)
+    pane.rotation.y =
+      normalZ > 0 ? 0 : normalZ < 0 ? Math.PI : normalX > 0 ? Math.PI / 2 : -Math.PI / 2
+    pane.position.set(x, y, z)
+    group.add(pane)
+    return pane
+  }
+
   // 20 in (0.508 m) clear polycarbonate between aluminium rails, on posts, broken
-  // by FOUR 38 in gates (manual §5.2). Gates are closed and shielded during a
-  // match, so each one is a glazed, latched panel with a solid collider: the rails,
-  // glass and colliders are built as spans between the gate frames.
+  // by FOUR 38 in gates (manual §5.2), two in each long side. Gates are closed and
+  // shielded during a match, so each one is a glazed, latched panel with a solid
+  // collider: the rails, glass and colliders are built as spans between the gate
+  // frames.
   const gateHalf = GUARDRAIL.gateWidthM / 2
   const railSpans: Array<[number, number]> = []
   {
@@ -406,9 +430,8 @@ export function buildField(
       const mid = (start + end) / 2
       addBox(group, railMaterial, span, 0.056, 0.1, mid, 0.028, z)
       addBox(group, railMaterial, span, 0.05, 0.1, mid, 0.483, z)
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(span, 0.4), glassMaterial)
-      panel.position.set(mid, 0.25, z)
-      group.add(panel)
+      // Front face inward, so both long sides light the same way.
+      addPane(span, 0.4, mid, 0.25, z, 0, side > 0 ? -1 : 1)
       addCollider(span / 2, 0.35, 0.07, mid, 0.35, z, 0.4, 0.15)
       for (let x = start + 0.5; x < end - 0.25; x += 1.85) {
         addBox(group, railMaterial, 0.055, 0.46, 0.1, x, 0.24, z)
@@ -420,12 +443,15 @@ export function buildField(
         addBox(group, railMaterial, 0.075, 0.55, 0.13, gateX + edge * gateHalf, 0.275, z)
       }
       addBox(group, railMaterial, GUARDRAIL.gateWidthM, 0.05, 0.13, gateX, 0.483, z)
-      const shield = new THREE.Mesh(
-        new THREE.PlaneGeometry(GUARDRAIL.gateWidthM - 0.07, 0.38),
-        glassMaterial,
+      addPane(
+        GUARDRAIL.gateWidthM - 0.07,
+        0.38,
+        gateX,
+        0.25,
+        z + side * 0.03,
+        0,
+        side > 0 ? -1 : 1,
       )
-      shield.position.set(gateX, 0.25, z + side * 0.03)
-      group.add(shield)
       for (const edge of [-1, 1] as const) {
         addBox(
           group,
@@ -446,41 +472,46 @@ export function buildField(
 
   // ---------------------------------------------------------------------------
   // Alliance walls, TOWER walls and driver stations behind each end.
+  //
+  // The two ends are one assembly turned 180 degrees, not mirrored. A mirrored
+  // end still looks right in isolation, but it puts the three DRIVER STATIONS,
+  // their sponsor panels and the match timer in the wrong order on one side of
+  // the field, and it leaves that side's polycarbonate facing the wrong way. All
+  // z values below are the RED end's; BLUE negates them.
   // ---------------------------------------------------------------------------
   for (const team of ['red', 'blue'] as const) {
     const x = (team === 'red' ? -1 : 1) * (halfLength + 0.07)
     const outward = team === 'red' ? -1 : 1
+    /** +1 on the RED end, -1 on BLUE: the 180 degree turn of the whole assembly. */
+    const turn = team === 'red' ? 1 : -1
     addBox(group, material(CARBON, 0.6, 0.3), 0.12, 1.05, game.field.widthM, x, 0.525, 0)
     addBox(group, material(TEAM_COLORS[team], 0.45, 0.35), 0.15, 0.075, game.field.widthM, x, 1.03, 0)
     addCollider(0.08, 0.6, halfWidth + 0.1, x, 0.6, 0, 0.5, 0.08)
 
-    // Three DRIVER STATIONS per wall: a 36.8 in (0.935 m) diamond-plate base,
-    // a 42 in (1.067 m) clear sheet and a top rail.
-    for (const stationZ of [-2.85, -0.95, 1.0]) {
-      const sx = x + outward * 0.52
-      addBox(group, material(0x4b555f, 0.5, 0.6), 0.5, 0.935, 1.72, sx, 0.4675, stationZ)
-      const clear = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.72, 1.067),
-        glassMaterial,
-      )
-      clear.rotation.y = Math.PI / 2
-      clear.position.set(sx, 1.4685, stationZ)
-      group.add(clear)
-      addBox(group, railMaterial, 0.06, 0.06, 1.78, sx, 2.03, stationZ)
+    // Three DRIVER STATIONS per wall (§5.9): a 36.8 in (0.935 m) diamond-plate
+    // base, a 42 x 72 in (1.067 x 1.829 m) clear sheet and a top rail, with the
+    // TOWER between Station 2 and Station 3 (§5.8).
+    const panelW = DRIVER_STATION.panelWidthM
+    const panelY = DRIVER_STATION.baseM + DRIVER_STATION.panelM / 2
+    for (const [station, stationZ] of DRIVER_STATIONS_Z_M.map((z) => z * turn).entries()) {
+      const sx = x + outward * DRIVER_STATION.setbackM
+      addBox(group, material(0x4b555f, 0.5, 0.6), 0.5, DRIVER_STATION.baseM, panelW, sx, DRIVER_STATION.baseM / 2, stationZ)
+      // Clear sheet, front face toward the field on both ends.
+      addPane(panelW, DRIVER_STATION.panelM, sx, panelY, stationZ, outward > 0 ? -1 : 1, 0)
+      addBox(group, railMaterial, 0.06, 0.06, panelW + 0.06, sx, panelY + DRIVER_STATION.panelM / 2 + 0.03, stationZ)
       // Operator console shelf and monitor.
-      addBox(group, material(0x2c353e, 0.55, 0.5), 0.36, 0.05, 1.7, sx + outward * 0.34, 1.02, stationZ)
-      const screen = addBox(group, basic(0x2bd4ff), 0.03, 0.3, 0.52, sx + outward * 0.52, 1.22, stationZ)
-      screen.rotation.y = 0
+      addBox(group, material(0x2c353e, 0.55, 0.5), 0.36, 0.05, panelW - 0.08, sx + outward * 0.34, 1.02, stationZ)
+      addBox(group, basic(0x2bd4ff), 0.03, 0.3, 0.52, sx + outward * 0.52, 1.22, stationZ)
       // Team sign mounted on the field-facing side of the alliance wall.
-      addBox(group, material(0xe8eef2, 1, 0.02), 0.04, 0.32, 1.42, x - outward * 0.09, 0.76, stationZ)
-      addBox(group, material(TEAM_COLORS[team], 0.4, 0.3), 0.05, 0.05, 1.42, x - outward * 0.09, 0.95, stationZ)
+      addBox(group, material(0xe8eef2, 1, 0.02), 0.04, 0.32, panelW - 0.3, x - outward * 0.09, 0.76, stationZ)
+      addBox(group, material(TEAM_COLORS[team], 0.4, 0.3), 0.05, 0.05, panelW - 0.3, x - outward * 0.09, 0.95, stationZ)
       // 6 in sponsor panel, its top 42.9 in above the carpet (§5.9.1).
       addBox(
         group,
         material(0x1b232b, 0.8, 0.15),
         0.05,
         DRIVER_STATION.sponsorPanelM,
-        1.72,
+        panelW,
         x - outward * 0.1,
         DRIVER_STATION.sponsorTopM - DRIVER_STATION.sponsorPanelM / 2,
         stationZ,
@@ -490,13 +521,13 @@ export function buildField(
         material(TEAM_COLORS[team], 0.5, 0.3),
         0.012,
         0.03,
-        1.6,
+        panelW - 0.2,
         x - outward * 0.128,
         DRIVER_STATION.sponsorTopM - 0.05,
         stationZ,
       )
-      // Driver Station 2 (the centre one) carries the match timer.
-      if (stationZ === -0.95) {
+      // Driver Station 2 carries the match timer.
+      if (station === 1) {
         addBox(group, material(0x05080a, 1, 0.05), 0.03, 0.24, 0.46, sx - outward * 0.04, 1.72, stationZ)
         const timer = addBox(
           group,

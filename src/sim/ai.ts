@@ -3,7 +3,20 @@ import type { MatchController } from '../game/match'
 import type { DriveCommand, RobotSpec, TeamId } from './types'
 import type { Robot, RobotPose } from './robot'
 import { openingRise, shootingBand } from './ballistics'
-import { PLAY_SURFACE, ZONES, inAllianceZone } from '../game/fieldSpec'
+import { PLAY_SURFACE, ZONES } from '../game/fieldSpec'
+
+/**
+ * G420 buffer kept around the opponent's TOWER while they are climbing it in
+ * the final 30 s: contact there is a MAJOR FOUL whoever initiates it, so the
+ * docking area becomes an obstacle instead of a shortcut.
+ */
+const GUARD_RADIUS_M = 1.6
+/**
+ * Chassis distance inside which this robot is at risk of being called for G418
+ * (pinning). Pinning is contact that keeps an opponent from moving for more
+ * than 3 s, so a bot that is closing inside this radius backs off instead.
+ */
+const PIN_RADIUS_M = 0.95
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard'
 
@@ -132,6 +145,11 @@ export class AiController {
   private autoPreloadSpent = false
   /** Pieces the robot got stuck trying to reach, and when to try again. */
   private readonly blacklist: { x: number; z: number; until: number }[] = []
+  /** Until when the bot keeps giving a pin-risk opponent room (G418). */
+  private pinBackoffUntil = 0
+  /** Last direction it backed away in, used while the back-off is active. */
+  private pinAwayX = 0
+  private pinAwayZ = 0
   private clock = 0
   private targetX = 0
   private targetZ = 0
@@ -162,6 +180,22 @@ export class AiController {
   private readonly legalShotMaxM: number
   /** Distance from the HUB centre of the spot the robot drives to. */
   private readonly spotDistanceM: number
+  /**
+   * Across-field offset of the firing spot. The TOWER covers the straight line
+   * out from the HUB, so the spot shifts to the open side and the shot is taken
+   * diagonally, the way a robot in the real ALLIANCE ZONE does.
+   */
+  private readonly spotZOffsetM: number
+  /**
+   * Half the chassis length: G407 asks whether the BUMPERS touch the ALLIANCE
+   * ZONE, so the chassis centre has to be this far inside the line before a
+   * launch is legal.
+   */
+  private readonly bumperMarginM: number
+  /** The opponent's TOWER, for the G420 keep-out area. */
+  private readonly opponentTower: { x: number; z: number } | null
+  /** Opponent TOWER currently being climbed, or null when nothing is protected. */
+  private protectedTower: { x: number; z: number } | null = null
 
   constructor(
     robot: AiRobotLike,
@@ -194,18 +228,20 @@ export class AiController {
     // G407 gate: the ALLIANCE ZONE starts at |x| = ZONES.allianceLineM and the
     // HUB centre sits 3.645 m out, so the closest legal shot is taken from just
     // beyond the line. Beyond the far edge of the band the ball falls short.
+    this.bumperMarginM = Math.max(0.3, (robot.spec?.lengthM ?? 0.9) / 2)
     this.legalShotMinM = Math.max(
       this.fireMinM,
-      ZONES.allianceLineM - Math.abs(this.hubX) + 0.45,
+      ZONES.allianceLineM + this.bumperMarginM - Math.abs(this.hubX),
     )
     // The far edge is also bounded by the ALLIANCE WALL: a robot cannot stand
     // 8 m behind a HUB that sits 4.6 m from the wall.
-    const roomInZoneM = PLAY_SURFACE.halfLengthM - Math.abs(this.hubX) - 0.45
+    const roomInZoneM =
+      PLAY_SURFACE.halfLengthM - Math.abs(this.hubX) - this.bumperMarginM
     this.legalShotMaxM = Math.max(
       this.legalShotMinM + 0.5,
       Math.min(this.fireMaxM, roomInZoneM),
     )
-    this.spotDistanceM = Math.min(
+    const baseSpotM = Math.min(
       Math.max(4.2, this.legalShotMinM + 0.15),
       this.legalShotMaxM - 0.1,
     )
@@ -216,9 +252,30 @@ export class AiController {
     const towardField = (tower?.x ?? (robot.team === 'red' ? -7.6 : 7.6)) < 0 ? 1 : -1
     this.towerX = (tower?.x ?? 7.6) + towardField * (game.tower.zoneDepthM / 2 + 0.3)
     this.towerZ = tower?.z ?? 2.55
+
+    // The TOWER stands against the ALLIANCE WALL on one side of the HUB, and its
+    // footprint covers the straight-out firing line: a spot dead ahead of the
+    // HUB is inside the TOWER, so the bot could never stand there, would grind
+    // against it, and would never shoot. Real robots shoot diagonally from the
+    // open half of the zone, so the firing spot moves to the side of the HUB
+    // away from its TOWER, at whatever depth keeps the shot inside the band.
+    const side = this.towerZ >= 0 ? 1 : -1
+    this.spotZOffsetM = side * 1.9
+    const lateralReach = Math.sqrt(
+      Math.max(0, this.legalShotMaxM * this.legalShotMaxM - this.spotZOffsetM ** 2),
+    )
+    const spotDistance = Math.max(
+      this.legalShotMinM,
+      Math.min(baseSpotM, lateralReach - 0.35),
+    )
+    this.spotDistanceM = Math.min(spotDistance, this.legalShotMaxM - 0.05)
+    const enemyTower = game.elements.find(
+      (element) => element.kind === 'tower' && element.team !== robot.team,
+    )
+    this.opponentTower = enemyTower ? { x: enemyTower.x, z: enemyTower.z } : null
     for (const element of game.elements) {
       if (element.kind === 'hub') this.obstacles.push({ x: element.x, z: element.z, radius: 1.7 })
-      if (element.kind === 'tower') this.obstacles.push({ x: element.x, z: element.z, radius: 1.0 })
+      if (element.kind === 'tower') this.obstacles.push({ x: element.x, z: element.z, radius: 1.15 })
     }
   }
 
@@ -244,6 +301,9 @@ export class AiController {
     this.fireHold = 0
     this.autoPreloadSpent = false
     this.blacklist.length = 0
+    this.pinBackoffUntil = 0
+    this.pinAwayX = 0
+    this.pinAwayZ = 0
     this.clock = 0
     this.targetDistance = Infinity
     this.moving = false
@@ -269,6 +329,7 @@ export class AiController {
     this.launchReady = false
     this.robots = world.robots
     this.hubActive = world.match.activeHub[this.robot.team]
+    this.protectedTower = this.findProtectedTower(world)
     this.clock += dt
     if (this.blacklist.length > 0) {
       for (let i = this.blacklist.length - 1; i >= 0; i -= 1) {
@@ -373,8 +434,39 @@ export class AiController {
     }
 
     if (this.state !== 'roam') this.enterState('roam')
+    if (this.auto && match.phase === 'auto') {
+      // G403: an AUTO robot may not completely cross the CENTER LINE, and
+      // parking on the line invites the contact MAJOR FOUL that comes with it.
+      // Roam inside our own half instead of at the field centre.
+      const ownSide = this.robot.team === 'red' ? -1 : 1
+      this.targetX = ownSide * ZONES.allianceLineM * 0.55
+      this.targetZ = 0
+      return
+    }
     this.targetX = 0
     this.targetZ = 0
+  }
+
+  /**
+   * G420: in the final 30 s, is an opponent robot on its TOWER? If so its whole
+   * docking area is a keep-out zone for this robot.
+   */
+  private findProtectedTower(world: AiWorld): { x: number; z: number } | null {
+    if (world.match.phase !== 'endgame' || !this.opponentTower) return null
+    const tower = this.opponentTower
+    const opponentTeam: TeamId = this.robot.team === 'red' ? 'blue' : 'red'
+    for (const other of world.robots) {
+      if (other === this.robot || other.team !== opponentTeam) continue
+      const pose = other.getPose()
+      if (Math.hypot(pose.x - tower.x, pose.z - tower.z) < 1.25) return tower
+    }
+    return null
+  }
+
+  /** True when the chassis centre is inside its own ALLIANCE ZONE by a bumper (§7 G407). */
+  private inZone(x: number): boolean {
+    const limit = ZONES.allianceLineM + this.bumperMarginM
+    return this.robot.team === 'red' ? x <= -limit : x >= limit
   }
 
   /**
@@ -400,7 +492,18 @@ export class AiController {
    */
   private shootingSpot(): { x: number; z: number } {
     const outward = this.hubX < 0 ? -1 : 1
-    return { x: this.hubX + outward * this.spotDistanceM, z: this.hubZ }
+    // Keep the spot inside the zone by a bumper and inside the arena by the
+    // same amount. It always sits on the wall side of the HUB, so the robot
+    // shoots back toward its own HUB from its own side of the field.
+    const zoneMin = ZONES.allianceLineM + this.bumperMarginM - Math.abs(this.hubX)
+    const zoneMax = PLAY_SURFACE.halfLengthM - this.bumperMarginM - Math.abs(this.hubX)
+    const distance = clamp(
+      this.spotDistanceM,
+      Math.min(zoneMin, zoneMax),
+      Math.max(zoneMin, zoneMax),
+    )
+    const z = this.hubZ + this.spotZOffsetM
+    return { x: this.hubX + outward * distance, z }
   }
 
   private enterState(next: AiState): void {
@@ -418,7 +521,7 @@ export class AiController {
       // A legal shot needs a distance inside this robot's band AND the robot
       // inside its own ALLIANCE ZONE (G407). Shooting from the NEUTRAL ZONE or
       // from the opponent's half is a MAJOR FOUL, so it is never attempted.
-      const legal = inAllianceZone(this.robot.team, pose.x)
+      const legal = this.inZone(pose.x)
       const inWindow =
         legal && hubDistance >= this.legalShotMinM && hubDistance <= this.legalShotMaxM
 
@@ -524,18 +627,62 @@ export class AiController {
       }
     }
 
-    // Keep a little distance from other robots.
+    // G420: the opponent's TOWER is a no-go area while they are climbing it.
+    const guard = this.protectedTower
+    if (guard) {
+      const ox = pose.x - guard.x
+      const oz = pose.z - guard.z
+      const guardDistance = Math.hypot(ox, oz)
+      if (guardDistance < GUARD_RADIUS_M && guardDistance > 0.001) {
+        const push = (GUARD_RADIUS_M - guardDistance) / GUARD_RADIUS_M
+        dirX += (ox / guardDistance) * push * 2.5
+        dirZ += (oz / guardDistance) * push * 2.5
+      }
+    }
+
+    // Keep a little distance from other robots, and never become the robot that
+    // pins one. G418: keeping an opponent from moving for more than 3 s is a
+    // MINOR FOUL, then a MAJOR every further 3 s, so a bot closing on a nearly
+    // stationary opponent steers away instead of leaning on it.
+    let pinPush = 0
+    let pinAwayX = 0
+    let pinAwayZ = 0
     for (const other of this.robots) {
       if (other === this.robot) continue
       const otherPose = other.getPose()
       const ox = pose.x - otherPose.x
       const oz = pose.z - otherPose.z
       const otherDistance = Math.hypot(ox, oz)
-      if (otherDistance < 1.4 && otherDistance > 0.001) {
-        const push = (1.4 - otherDistance) / 1.4
-        dirX += (ox / otherDistance) * push * 1.4
-        dirZ += (oz / otherDistance) * push * 1.4
+      if (otherDistance <= 0.001 || otherDistance >= 1.4) continue
+      const push = (1.4 - otherDistance) / 1.4
+      dirX += (ox / otherDistance) * push * 1.4
+      dirZ += (oz / otherDistance) * push * 1.4
+      const closing = pose.speedMs + 0.1 >= otherPose.speedMs
+      if (this.state !== 'climb' && closing && otherDistance < PIN_RADIUS_M) {
+        const pin = (PIN_RADIUS_M - otherDistance) / PIN_RADIUS_M
+        if (pin > pinPush) {
+          pinPush = pin
+          pinAwayX = ox / otherDistance
+          pinAwayZ = oz / otherDistance
+        }
       }
+    }
+
+    // Back straight off rather than steering around: a detour keeps contact.
+    // The retreat is deliberately sticky. A single-frame push just oscillates
+    // nose-to-nose with the opponent, which is exactly the 3-second pin G418
+    // forbids, so once the bot is inside pinning range it gives the opponent a
+    // clear 0.8 s of space before resuming its target.
+    if (pinPush > 0.25) {
+      this.pinBackoffUntil = Math.max(this.pinBackoffUntil, this.clock + 0.8)
+      this.pinAwayX = pinAwayX
+      this.pinAwayZ = pinAwayZ
+    }
+    const backingOff =
+      this.clock < this.pinBackoffUntil && (this.pinAwayX !== 0 || this.pinAwayZ !== 0)
+    if (backingOff) {
+      dirX = this.pinAwayX
+      dirZ = this.pinAwayZ
     }
 
     const length = Math.hypot(dirX, dirZ) || 1
@@ -552,6 +699,10 @@ export class AiController {
     let speed = this.tuning.speedScale
     if (distance < 1.4) speed *= Math.max(0.35, distance / 1.4)
     if (Math.abs(yawError) > 1.6) speed *= 0.55
+    // Ease off while an opponent is within pinning range, so contact separates
+    // on its own instead of needing a referee call.
+    speed *= 1 - 0.6 * pinPush
+    if (backingOff) speed *= 0.9
 
     this.setCommand({
       forward: clamp(forward * speed, -1, 1),
@@ -584,7 +735,7 @@ export class AiController {
       error < this.tuning.aimToleranceRad &&
       distance >= this.legalShotMinM &&
       distance <= this.legalShotMaxM &&
-      inAllianceZone(this.robot.team, pose.x)
+      this.inZone(pose.x)
     const warm = (this.robot.shooterRpm ?? 1) >= 0.8
     if (aligned && warm && pose.speedMs < 1.2) {
       this.fireHold += dt

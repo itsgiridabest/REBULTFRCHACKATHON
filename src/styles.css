@@ -218,7 +218,8 @@ button {
   grid-template-columns: 1fr auto;
   grid-template-areas:
     "tag value"
-    "sub sub";
+    "sub sub"
+    "fouls fouls";
   align-items: baseline;
   gap: 0 10px;
   min-width: 0;
@@ -234,7 +235,8 @@ button {
   grid-template-columns: auto 1fr;
   grid-template-areas:
     "value tag"
-    "sub sub";
+    "sub sub"
+    "fouls fouls";
 }
 
 .team-tag {
@@ -292,6 +294,55 @@ button {
   color: #a8bcc9;
 }
 
+/* Fouls are counted against the alliance that committed them; the points land
+   on the opponent's total, exactly as FRC-Events reports "Foul Points". */
+.score-fouls {
+  grid-area: fouls;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.06em;
+  color: #8fa4b2;
+  white-space: nowrap;
+}
+
+.team-score.blue .score-fouls {
+  justify-content: flex-end;
+}
+
+.score-fouls .foul-points {
+  color: var(--yellow);
+}
+
+.card-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 6.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+}
+
+.card-chip.is-yellow {
+  border-color: rgba(255, 210, 63, 0.6);
+  background: rgba(255, 210, 63, 0.16);
+  color: var(--yellow);
+}
+
+.card-chip.is-red {
+  border-color: rgba(255, 59, 77, 0.65);
+  background: rgba(255, 59, 77, 0.16);
+  color: var(--red);
+}
+
 .score-pop {
   animation: score-pop 0.32s cubic-bezier(0.2, 1.5, 0.4, 1);
 }
@@ -345,6 +396,46 @@ button {
   letter-spacing: 0.12em;
   color: var(--dim);
   text-transform: uppercase;
+}
+
+/* The audience display's "Match Under Review" block: the 3 s post-buzzer
+   assessment window replaces the clock rather than running it negative. */
+.review-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 210, 63, 0.55);
+  border-radius: 5px;
+  background: rgba(255, 210, 63, 0.14);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--yellow);
+  box-shadow: 0 0 18px rgba(255, 210, 63, 0.18);
+  animation: review-pulse 1.1s ease-in-out infinite alternate;
+}
+
+.review-icon {
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--yellow);
+  color: #161005;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+@keyframes review-pulse {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .shift-rail {
@@ -869,6 +960,51 @@ button {
   margin: 0;
   font-size: 10.5px;
   color: #a9bccb;
+}
+
+.controls-penalties {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.controls-penalties .eyebrow {
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--yellow);
+}
+
+.penalty-values {
+  margin: 6px 0 8px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: #a9bccb;
+}
+
+.penalty-values strong {
+  color: var(--yellow);
+}
+
+.penalty-rules {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 10px;
+  line-height: 1.45;
+  color: #a9bccb;
+}
+
+.penalty-rules .key {
+  display: inline-block;
+  min-width: 36px;
+  color: var(--yellow);
+  letter-spacing: 0.06em;
 }
 
 .controls-footnote {
@@ -2150,6 +2286,18 @@ h1 {
   color: #e8f2f8;
 }
 
+.breakdown-fouls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+
 .breakdown-total {
   display: flex;
   align-items: baseline;
@@ -2200,6 +2348,82 @@ h1 {
 
 .summary-blue {
   color: var(--blue) !important;
+}
+
+.ranking-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 0 12px;
+  text-align: left;
+}
+
+.ranking-card {
+  padding: 10px 12px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.ranking-card header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.ranking-red .breakdown-dot {
+  background: var(--red);
+  box-shadow: 0 0 8px var(--red);
+}
+
+.ranking-blue .breakdown-dot {
+  background: var(--blue);
+  box-shadow: 0 0 8px var(--blue);
+}
+
+.ranking-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rank-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  border: 1px dashed rgba(147, 181, 203, 0.24);
+  border-radius: 6px;
+  font-family: var(--mono);
+  color: var(--dim);
+}
+
+.rank-chip strong {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.rank-chip small {
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+}
+
+.rank-chip.is-earned {
+  border-style: solid;
+  border-color: rgba(255, 210, 63, 0.55);
+  background: rgba(255, 210, 63, 0.12);
+  color: var(--yellow);
+}
+
+.rank-chip.is-earned small {
+  color: #f0dfa8;
 }
 
 .result-stats {
@@ -2434,6 +2658,10 @@ h1 {
   .breakdown-grid {
     grid-template-columns: 1fr;
   }
+
+  .ranking-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 620px) {
@@ -2515,6 +2743,21 @@ h1 {
     padding-left: 2px;
     border-top: 1px solid var(--line);
     padding-top: 5px;
+  }
+
+  .score-fouls {
+    font-size: 6.5px;
+    gap: 1px 4px;
+  }
+
+  .card-chip {
+    font-size: 6px;
+  }
+
+  .review-block {
+    font-size: 8.5px;
+    letter-spacing: 0.06em;
+    padding: 3px 7px;
   }
 
   .controls-overlay-grid {

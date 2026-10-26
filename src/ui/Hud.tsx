@@ -1,3 +1,4 @@
+import type { TeamPenalties } from '../game/penalties'
 import { hubStatusLabel, type HubLightState } from '../sim/presentation'
 import type { CameraMode, ShotStatus, Snapshot, TeamId } from '../sim/types'
 import { formatSpeed } from '../lib/format'
@@ -82,12 +83,46 @@ function periodCountdown(snapshot: Snapshot): { label: string; value: string } {
   }
 }
 
+/**
+ * G407 is the one rule a driver trips over the most: a launch only counts as a
+ * legal attempt while the bumpers are in the ALLIANCE ZONE, so the trigger
+ * readout says so before the referee does.
+ */
 function shooterReadout(shooter: ShotStatus): string {
+  if (!shooter.legalZone) return 'OUTSIDE ALLIANCE ZONE'
   if (shooter.zone === 'far') return 'FIRE LOCKED · OUT OF RANGE'
   if (shooter.rpm < 0.8) return `SPIN UP ${Math.round(shooter.rpm * 100)}%`
   return shooter.aligned
     ? `${Math.round(shooter.rpm * 100)}% · ON TARGET`
     : `TURN TO HUB · ${Math.round(shooter.rpm * 100)}%`
+}
+
+/**
+ * Fouls committed by one alliance, with the penalty points it handed over. The
+ * manual's terms are MINOR FOUL and MAJOR FOUL (§6.6) — never "tech foul".
+ */
+function FoulLine({
+  team,
+  penalties,
+  foulPoints,
+}: {
+  team: TeamId
+  penalties: TeamPenalties
+  foulPoints: number
+}) {
+  return (
+    <span className="score-fouls" data-testid={`fouls-${team}`}>
+      <span>
+        {penalties.minor} MIN · {penalties.major} MAJ
+      </span>
+      {foulPoints > 0 ? <span className="foul-points">{foulPoints} FOUL PTS</span> : null}
+      {penalties.redCards > 0 ? (
+        <span className="card-chip is-red">RED CARD</span>
+      ) : penalties.yellowCards > 0 ? (
+        <span className="card-chip is-yellow">YELLOW CARD</span>
+      ) : null}
+    </span>
+  )
 }
 
 function HubLamp({
@@ -138,13 +173,15 @@ export function Hud({
   const live = snapshot.status === 'running' && snapshot.introRemaining === 0
   const hint = !live
     ? ''
-    : !myHubActive
-      ? 'YOUR HUB IS DARK — HOLD FUEL UNTIL THE SHIFT FLIPS'
-      : snapshot.shooter.zone === 'far' && snapshot.held > 0
-        ? 'FIRE LOCKED — DRIVE INSIDE THE PAINTED BAND'
-        : full
-          ? 'HOPPER FULL — LINE UP ON YOUR HUB'
-          : ''
+    : !snapshot.shooter.legalZone && snapshot.held > 0
+      ? 'OUTSIDE YOUR ALLIANCE ZONE — A SHOT HERE IS A MAJOR FOUL'
+      : !myHubActive
+        ? 'YOUR HUB IS DARK — HOLD FUEL UNTIL THE SHIFT FLIPS'
+        : snapshot.shooter.zone === 'far' && snapshot.held > 0
+          ? 'FIRE LOCKED — DRIVE INSIDE THE PAINTED BAND'
+          : full
+            ? 'HOPPER FULL — LINE UP ON YOUR HUB'
+            : ''
   const toasts =
     snapshot.toasts && snapshot.toasts.length > 0
       ? snapshot.toasts
@@ -184,13 +221,27 @@ export function Hud({
               <span className="score-sub">
                 {snapshot.redFuel} FUEL · {snapshot.towerPoints.red} TWR
               </span>
+              <FoulLine
+                team="red"
+                penalties={snapshot.penalties.red}
+                foulPoints={snapshot.foulPoints.red}
+              />
             </div>
 
             <div className="clock-stack">
               <div className="phase-badge">{snapshot.phaseLabel}</div>
-              <span className="clock" data-testid="clock">
-                {snapshot.timeLabel}
-              </span>
+              {snapshot.reviewing ? (
+                <div className="review-block" data-testid="match-review">
+                  <span className="review-icon" aria-hidden="true">
+                    !
+                  </span>
+                  MATCH UNDER REVIEW
+                </div>
+              ) : (
+                <span className="clock" data-testid="clock">
+                  {snapshot.timeLabel}
+                </span>
+              )}
               <div className="clock-caption">
                 {snapshot.modeLabel} · {snapshot.gameName}
               </div>
@@ -205,6 +256,11 @@ export function Hud({
                 <span className="score-sub">
                   {snapshot.blueFuel} FUEL · {snapshot.towerPoints.blue} TWR
                 </span>
+                <FoulLine
+                  team="blue"
+                  penalties={snapshot.penalties.blue}
+                  foulPoints={snapshot.foulPoints.blue}
+                />
               </div>
             ) : (
               <div className="team-score target">
@@ -351,6 +407,33 @@ export function Hud({
                 </div>
               ))}
             </dl>
+            <div className="controls-penalties" data-testid="penalty-reference">
+              <span className="eyebrow">PENALTIES · §6.6</span>
+              <p className="penalty-values">
+                MINOR FOUL <strong>5 PTS</strong> · MAJOR FOUL <strong>15 PTS</strong> — every
+                penalty point goes to the other alliance.
+              </p>
+              <ul className="penalty-rules">
+                <li>
+                  <span className="key">G403</span> No complete CENTER LINE crossing in AUTO.
+                </li>
+                <li>
+                  <span className="key">G407</span> Shoot only while your bumpers are in your
+                  ALLIANCE ZONE.
+                </li>
+                <li>
+                  <span className="key">G418</span> No pinning an opponent for more than 3 s.
+                </li>
+                <li>
+                  <span className="key">G420</span> No contact with a TOWER-protected robot in the
+                  final 30 s.
+                </li>
+                <li>
+                  <span className="key">G416</span> No deliberate ramming: a MAJOR FOUL plus a
+                  YELLOW CARD.
+                </li>
+              </ul>
+            </div>
             <p className="controls-footnote">
               AUTO locks driver input for the first 20 seconds; control returns at TRANSITION.
               The match keeps running while this sheet is open.

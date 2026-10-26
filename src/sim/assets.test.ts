@@ -13,7 +13,14 @@ import {
   TRENCH_SIZE_M,
   TRENCH_Z_M,
 } from '../game/rebuilt'
-import { DRIVER_STATION, GUARDRAIL, MARKINGS, ZONES } from '../game/fieldSpec'
+import {
+  DRIVER_STATION,
+  DRIVER_STATIONS_Z_M,
+  GUARDRAIL,
+  MARKINGS,
+  TOWER,
+  ZONES,
+} from '../game/fieldSpec'
 import { buildField } from './field'
 import { FuelManager } from './fuel'
 import { Robot } from './robot'
@@ -91,10 +98,15 @@ describe('field geometry matches the official CAD and drawings', () => {
   })
 
   it('gates the guardrails and marks the carpet in 2 in tape', () => {
-    // 20 in of clear polycarbonate, broken by four 38 in gates (§5.2).
+    // 20 in of clear polycarbonate, broken by FOUR 38 in gates (§5.2) — two in
+    // each long side, so a gate list of four positions would double the field's
+    // gate count and break the sealed barrier twice as often as the real one.
     expect(GUARDRAIL.heightM).toBeCloseTo(0.508, 3)
     expect(GUARDRAIL.gateWidthM).toBeCloseTo(0.9652, 3)
-    expect(GUARDRAIL.gateCentersM).toHaveLength(4)
+    expect(GUARDRAIL.gatesPerSide).toBe(2)
+    expect(GUARDRAIL.gateCentersM).toHaveLength(GUARDRAIL.gatesPerSide)
+    expect(GUARDRAIL.gateCount).toBe(GUARDRAIL.gateCentersM.length * 2)
+    expect(GUARDRAIL.gateCount).toBe(4)
     for (const gate of GUARDRAIL.gateCentersM) {
       expect(Math.abs(gate)).toBeLessThan(REBUILT.field.lengthM / 2)
       // Each gate clears the HUB/TRENCH envelope at |x| = 3.05 .. 4.24 m, so a
@@ -111,6 +123,45 @@ describe('field geometry matches the official CAD and drawings', () => {
     expect(DRIVER_STATION.baseM).toBeCloseTo(0.9347, 3)
     expect(DRIVER_STATION.panelM).toBeCloseTo(1.0668, 3)
     expect(DRIVER_STATION.sponsorTopM).toBeCloseTo(1.0897, 3)
+  })
+
+  it('stacks the driver stations either side of the TOWER, turned 180 between ends', () => {
+    // §5.8: the TOWER is integrated into each ALLIANCE WALL between DRIVER
+    // STATION 2 and DRIVER STATION 3.
+    expect(DRIVER_STATIONS_Z_M).toHaveLength(DRIVER_STATION.count)
+    const halfWidth = REBUILT.field.widthM / 2
+    const panelHalf = DRIVER_STATION.panelWidthM / 2
+    const tower = REBUILT.elements.find((element) => element.kind === 'tower' && element.team === 'red')!
+    const towerHalf = TOWER.widthM / 2
+
+    // Station 2 and Station 3 flank the tower, and Station 1 sits beside Station 2.
+    expect(DRIVER_STATIONS_Z_M[1] - panelHalf).toBeCloseTo(tower.z + towerHalf, 6)
+    expect(DRIVER_STATIONS_Z_M[2] + panelHalf).toBeCloseTo(tower.z - towerHalf, 6)
+    expect(DRIVER_STATIONS_Z_M[0] - DRIVER_STATIONS_Z_M[1]).toBeCloseTo(
+      DRIVER_STATION.panelWidthM,
+      6,
+    )
+
+    // Every 1.829 m sheet fits inside the 8.069 m wall, and Station 3 butts up
+    // against the OUTPOST corner rather than floating in the middle.
+    for (const station of DRIVER_STATIONS_Z_M) {
+      expect(Math.abs(station) + panelHalf).toBeLessThanOrEqual(halfWidth)
+    }
+    const outpost = REBUILT.elements.find((element) => element.kind === 'outpost' && element.team === 'red')!
+    expect(DRIVER_STATIONS_Z_M[2] - panelHalf).toBeCloseTo(outpost.z + outpost.size[2] / 2, 2)
+
+    // The BLUE end is the same assembly turned 180 degrees: its tower, outpost
+    // and stations are all negated, never reflected onto the same z as RED's.
+    const blueTower = REBUILT.elements.find((element) => element.kind === 'tower' && element.team === 'blue')!
+    const blueOutpost = REBUILT.elements.find((element) => element.kind === 'outpost' && element.team === 'blue')!
+    expect(blueTower.z).toBeCloseTo(-tower.z, 6)
+    expect(blueOutpost.z).toBeCloseTo(-outpost.z, 6)
+    // All three |z| differ, so an end built by reflection instead of rotation
+    // would put the stations, the timer and the sponsor panels in the wrong
+    // order on one side of the field — visibly the defect this layout fixes.
+    expect(new Set(DRIVER_STATIONS_Z_M.map((station) => Math.abs(station))).size).toBe(
+      DRIVER_STATION.count,
+    )
   })
 })
 
@@ -133,6 +184,28 @@ describe('visual assets', () => {
       if (object instanceof THREE.Mesh) meshes += 1
     })
     expect(meshes).toBeGreaterThan(120)
+
+    // Both alliance walls carry three clear sheets, and the BLUE set is the RED
+    // set negated — a 180 degree turn rather than a mirror image. This is the
+    // check that would have caught one end's stations sitting on the same z as
+    // the other end's.
+    const sheets: { x: number; z: number }[] = []
+    field.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      if (!(object.geometry instanceof THREE.PlaneGeometry)) return
+      const { x, y, z } = object.position
+      if (Math.abs(y - 1.4681) > 0.02) return
+      if (Math.abs(Math.abs(x) - (REBUILT.field.lengthM / 2 + 0.07 + 0.52)) > 0.02) return
+      sheets.push({ x, z })
+    })
+    expect(sheets).toHaveLength(DRIVER_STATION.count * 2)
+    const redSheets = sheets.filter((sheet) => sheet.x < 0).map((sheet) => sheet.z)
+    const blueSheets = sheets.filter((sheet) => sheet.x > 0).map((sheet) => sheet.z)
+    expect(blueSheets).toHaveLength(DRIVER_STATION.count)
+    for (const station of DRIVER_STATIONS_Z_M) {
+      expect(redSheets.some((z) => Math.abs(z - station) < 1e-6)).toBe(true)
+      expect(blueSheets.some((z) => Math.abs(z + station) < 1e-6)).toBe(true)
+    }
 
     const trench = REBUILT.elements.find((element) => element.kind === 'trench')!
     expect(trench.size[2]).toBeCloseTo(1.668, 3)

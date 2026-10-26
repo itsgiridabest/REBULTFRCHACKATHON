@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { REBUILT } from '../game/rebuilt'
+import { SCORING } from '../game/fieldSpec'
 import {
   DEACTIVATION_WARNING_S,
+  RANKING_POINTS,
+  hubActiveAt,
   hubLightState,
+  hubScoresAt,
   hubStatusLabel,
   nextTimelineSegment,
+  phaseDuration,
   phaseSignLabel,
+  rankingPointStatus,
   scoreBreakdown,
   shiftSchedule,
   timelineFor,
@@ -101,9 +107,45 @@ describe('presentation rules', () => {
       autoPoints: 4,
       teleopPoints: 8,
       towerPoints: 20,
+      foulPoints: 0,
       total: 32,
     })
     expect(scoreBreakdown(REBUILT, 2, 9, 0).autoFuel).toBe(2)
+  })
+
+  it('adds opponent fouls to the match total but not to the scoring breakdown', () => {
+    const breakdown = scoreBreakdown(REBUILT, 12, 4, 20, 20)
+    expect(breakdown.foulPoints).toBe(20)
+    expect(breakdown.total).toBe(52)
+    // FUEL and TOWER components are untouched by penalty points.
+    expect(breakdown.autoPoints + breakdown.teleopPoints).toBe(12)
+    expect(breakdown.towerPoints).toBe(20)
+  })
+
+  it('keeps assessing FUEL after the buzzer while the HUB lights are out', () => {
+    // §6.5: a 3 s review window, during which scoring is still assessed but the
+    // HUB LEDs are already dark.
+    expect(hubActiveAt(REBUILT, 'review', 3, 'red', 'red')).toBe(false)
+    expect(hubScoresAt(REBUILT, 'review', 3, 'red', 'red')).toBe(true)
+    expect(phaseDuration(REBUILT, 'review')).toBe(SCORING.deactivationGraceS)
+    expect(phaseSignLabel('review', true, true)).toBe('—')
+  })
+
+  it('reports the 2026 ranking-point thresholds', () => {
+    const early = rankingPointStatus(40, 10)
+    expect(early.energized).toBe(false)
+    expect(early.next).toBe('ENERGIZED')
+    expect(early.remaining).toBe(RANKING_POINTS.energizedFuel - 40)
+
+    const energized = rankingPointStatus(RANKING_POINTS.energizedFuel, 50)
+    expect(energized.energized).toBe(true)
+    expect(energized.traversal).toBe(true)
+    expect(energized.next).toBe('SUPERCHARGED')
+
+    const maxed = rankingPointStatus(RANKING_POINTS.superchargedFuel, 0)
+    expect(maxed.supercharged).toBe(true)
+    expect(maxed.next).toBeNull()
+    expect(maxed.remaining).toBe(0)
   })
 
   it('labels the driver-station sign like the real field', () => {

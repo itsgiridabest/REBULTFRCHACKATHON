@@ -5,6 +5,7 @@ import { REBUILT } from '../game/rebuilt'
 import { MatchController } from '../game/match'
 import {
   hubLightState,
+  rankingPointStatus,
   scoreBreakdown,
   shiftSchedule,
   timelineFor,
@@ -13,6 +14,27 @@ import {
 import type { Snapshot } from '../sim/types'
 import { Hud } from './Hud'
 import { LoadingScreen, PauseScreen, ResultsScreen, StartScreen } from './Screens'
+
+const cleanPenalties = (): Snapshot['penalties'] => ({
+  red: {
+    committed: [],
+    minor: 0,
+    major: 0,
+    pointsAgainst: 0,
+    pointsFor: 0,
+    yellowCards: 0,
+    redCards: 0,
+  },
+  blue: {
+    committed: [],
+    minor: 0,
+    major: 0,
+    pointsAgainst: 0,
+    pointsFor: 0,
+    yellowCards: 0,
+    redCards: 0,
+  },
+})
 
 function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   const match = new MatchController(REBUILT, true)
@@ -78,6 +100,7 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       angleDeg: 31,
       minRangeM: 2.9,
       maxRangeM: 7.8,
+      legalZone: true,
     },
     cameraMode: 'chase',
     fps: 60,
@@ -86,6 +109,10 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     scoreLimit: 0,
     autoFuel: { red: 0, blue: 0 },
     towerPoints: { red: 0, blue: 0 },
+    foulPoints: { red: 0, blue: 0 },
+    penalties: cleanPenalties(),
+    reviewing: false,
+    ranking: { red: rankingPointStatus(0, 0), blue: rankingPointStatus(0, 0) },
     opponentPresent: true,
     stats: {
       matchesPlayed: 0,
@@ -134,6 +161,7 @@ describe('HUD and screens render', () => {
             angleDeg: 72,
             minRangeM: 2.9,
             maxRangeM: 7.8,
+            legalZone: true,
           },
         }),
       }),
@@ -161,6 +189,7 @@ describe('HUD and screens render', () => {
             angleDeg: 46,
             minRangeM: 3.0,
             maxRangeM: 8.4,
+            legalZone: true,
           },
         }),
       }),
@@ -182,6 +211,7 @@ describe('HUD and screens render', () => {
             angleDeg: 78,
             minRangeM: 0.6,
             maxRangeM: 8.4,
+            legalZone: true,
           },
         }),
       }),
@@ -350,6 +380,89 @@ describe('HUD and screens render', () => {
     expect(open).toContain('CONTROL REFERENCE')
     expect(open).toContain('data-testid="close-controls"')
     expect(open).toContain('Emergency stop')
+  })
+
+  it('shows fouls committed, penalty points and cards on the live scoreboard', () => {
+    const penalties = cleanPenalties()
+    penalties.red.minor = 1
+    penalties.red.pointsAgainst = 5
+    penalties.blue.major = 2
+    penalties.blue.pointsAgainst = 30
+    penalties.blue.yellowCards = 1
+    const markup = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          status: 'running',
+          foulPoints: { red: 30, blue: 5 },
+          penalties,
+        }),
+      }),
+    )
+    expect(markup).toContain('data-testid="fouls-red"')
+    expect(markup).toContain('data-testid="fouls-blue"')
+    // Fouls are tracked against the alliance that committed them...
+    expect(markup).toContain('1 MIN · 0 MAJ')
+    expect(markup).toContain('0 MIN · 2 MAJ')
+    // ...and the points are credited to the opponent.
+    expect(markup).toContain('30 FOUL PTS')
+    expect(markup).toContain('5 FOUL PTS')
+    expect(markup).toContain('YELLOW CARD')
+  })
+
+  it('replaces the clock with the referee review block after the buzzer', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Hud, {
+        snapshot: snapshot({
+          status: 'running',
+          reviewing: true,
+          phase: 'review',
+          phaseLabel: 'UNDER REVIEW',
+          timeLabel: '0:00',
+        }),
+      }),
+    )
+    expect(markup).toContain('data-testid="match-review"')
+    expect(markup).toContain('MATCH UNDER REVIEW')
+    expect(markup).toContain('UNDER REVIEW')
+    expect(markup).not.toContain('data-testid="clock"')
+  })
+
+  it('reports penalty points and ranking-point progress on the results screen', () => {
+    const penalties = cleanPenalties()
+    penalties.red.minor = 1
+    penalties.red.pointsAgainst = 5
+    penalties.blue.major = 1
+    penalties.blue.pointsAgainst = 15
+    const finished = snapshot({
+      status: 'finished',
+      phase: 'complete',
+      phaseLabel: 'COMPLETE',
+      outcome: 'win',
+      redScore: 61,
+      blueScore: 31,
+      redFuel: 26,
+      blueFuel: 21,
+      foulPoints: { red: 15, blue: 5 },
+      penalties,
+      breakdown: {
+        red: scoreBreakdown(REBUILT, 26, 9, 20, 15),
+        blue: scoreBreakdown(REBUILT, 21, 6, 10, 5),
+      },
+      ranking: { red: rankingPointStatus(100, 20), blue: rankingPointStatus(24, 0) },
+      hubLights: { red: 'off', blue: 'off' },
+    })
+    const markup = renderToStaticMarkup(
+      createElement(ResultsScreen, { snapshot: finished, onRestart: noop, onMenu: noop }),
+    )
+    expect(markup).toContain('PENALTY POINTS')
+    expect(markup).toContain('FOULS COMMITTED')
+    expect(markup).toContain('PTS HANDED OVER')
+    expect(markup).toContain('data-testid="ranking-points"')
+    expect(markup).toContain('data-testid="rank-energized-red"')
+    // 100 FUEL clears the ENERGIZED threshold; the class is what lights the chip.
+    expect(markup).toContain('rank-chip is-earned')
+    expect(markup).toContain('SUPERCHARGED')
+    expect(markup).toContain('TRAVERSAL')
   })
 
   it('renders loading and pause screens without a snapshot', () => {

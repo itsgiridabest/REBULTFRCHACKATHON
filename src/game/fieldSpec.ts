@@ -45,19 +45,26 @@ export const PLAY_SURFACE = {
 
 /**
  * GUARDRAIL (manual §5.2): 20 in of clear polycarbonate between aluminium top and
- * bottom rails along both long sides, with FOUR gates for robot access. Each gate
- * is a 38 in open pass-through; gates are closed and shielded during a match.
+ * bottom rails along both long sides, with FOUR gates for robot access — two in
+ * each long side. Each gate is a 38 in open pass-through; gates are closed and
+ * shielded during a match, so the sealed barrier is unbroken either side of them.
  *
- * The gate centres sit clear of the HUB and TRENCH envelope (x = 3.05 .. 4.24 m on
- * both halves), so a gate never opens into a portal or the HUB.
+ * `gateCentersM` is the field-frame x of the gates in ONE long side, and both
+ * long sides carry the same two, so the field has four gates in total (not four
+ * per side). Each centre sits clear of the HUB/TRENCH envelope (|x| = 3.05 ..
+ * 4.24 m), so a gate never opens into a portal or into the HUB, and each sits
+ * near an ALLIANCE WALL where robots and game pieces are actually carried in.
  */
 export const GUARDRAIL = {
   heightIn: 20.0,
   heightM: inches(20.0), // 0.5080
   gateWidthIn: 38.0,
   gateWidthM: inches(38.0), // 0.9652
-  /** Field-frame x of the four gate centres, two per long side. */
-  gateCentersM: [-6.6, -1.0, 1.0, 6.6] as const,
+  /** Field-frame x of the two gate centres in each long side. */
+  gateCentersM: [-6.6, 6.6] as const,
+  /** Gates per long side and across the whole field, per §5.2. */
+  gatesPerSide: 2,
+  gateCount: 4,
 } as const
 
 /**
@@ -86,12 +93,20 @@ export const DRIVER_STATION = {
   baseM: inches(36.8), // 0.9347
   panelIn: 42.0,
   panelM: inches(42.0), // 1.0668
+  /** The clear sheet is 72 in wide; three of them fill the 8.069 m wall. */
+  panelWidthIn: 72.0,
+  panelWidthM: inches(72.0), // 1.8288
+  /** Console shelf, 69 in wide x 12.25 in deep (§5.9.1). */
   widthIn: 69.0,
   widthM: inches(69.0), // 1.7526
   sponsorPanelIn: 6.0,
   sponsorPanelM: inches(6.0), // 0.1524
   sponsorTopIn: 42.9,
   sponsorTopM: inches(42.9), // 1.0897
+  /** Three per ALLIANCE WALL (§5.9). */
+  count: 3,
+  /** The sheet stands this far outside the ALLIANCE WALL face. */
+  setbackM: 0.52,
 } as const
 
 /**
@@ -112,9 +127,17 @@ export const ZONES = {
   neutralHalfDepthM: inches(167.0),
 } as const
 
-/** True when a position is inside that alliance's ALLIANCE ZONE (G407). */
-export function inAllianceZone(team: 'red' | 'blue', x: number, halfWidthTolerance = 0): boolean {
-  const limit = ZONES.allianceLineM - halfWidthTolerance
+/**
+ * True when a robot centre at `x` can launch legally into its own HUB (G407).
+ *
+ * G407 is about the BUMPERS: a launch is legal while they are "partially or
+ * fully within their ALLIANCE ZONE", so a robot whose bumper still reaches back
+ * across the line is legal even though its centre is outside. Pass the half
+ * extent of the robot along x as `bumperReachM` to get that reading; the default
+ * of 0 is the stricter "centre inside the zone" test.
+ */
+export function inAllianceZone(team: 'red' | 'blue', x: number, bumperReachM = 0): boolean {
+  const limit = ZONES.allianceLineM - bumperReachM
   return team === 'red' ? x <= -limit : x >= limit
 }
 
@@ -229,6 +252,30 @@ export const TOWER = {
   /** RED tower z extents -36.00 .. 13.25 in; BLUE is the mirror. */
   centerZM: inches(-11.375),
 } as const
+
+/**
+ * Field-frame z of the three DRIVER STATIONS on the RED ALLIANCE WALL, in station
+ * order. The assembly is not centred on the wall: manual §5.8 says "a TOWER is
+ * integrated into each ALLIANCE WALL between DRIVER STATION 2 and DRIVER STATION
+ * 3", so Station 2 and Station 3 flank the TOWER and Station 1 sits beside
+ * Station 2.
+ *
+ * That ordering plus the measured TOWER, OUTPOST and wall extents fixes all
+ * three centres without a free parameter: the OUTPOST fills the -z corner, the
+ * tower (1.251 m wide, centred 0.289 m off the field centre line) sits between
+ * Station 3 and Station 2, and the three 1.829 m sheets then fill the rest of the
+ * 8.069 m wall. The two station-to-station spacings this produces — 1.829 m
+ * across the tower and 1.829 m between neighbours — are exactly the 3.079 m and
+ * 1.829 m station pitch in the CAD's driver-station sheets.
+ *
+ * The BLUE wall is this assembly turned 180 degrees, so blue stations are at
+ * -z (the blue OUTPOST corner is the +z one).
+ */
+export const DRIVER_STATIONS_Z_M = [
+  TOWER.centerZM + TOWER.widthM / 2 + DRIVER_STATION.panelWidthM * 1.5, // Station 1
+  TOWER.centerZM + TOWER.widthM / 2 + DRIVER_STATION.panelWidthM / 2, // Station 2
+  TOWER.centerZM - TOWER.widthM / 2 - DRIVER_STATION.panelWidthM / 2, // Station 3
+] as const
 
 /** OUTPOST (GE-26000): outside the ALLIANCE WALL, feeding through the corner. */
 export const OUTPOST = {

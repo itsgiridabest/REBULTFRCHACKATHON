@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { REBUILT } from '../game/rebuilt'
 import { MatchController } from '../game/match'
+import type { FoulId } from '../game/penalties'
+import { inAllianceZone } from '../game/fieldSpec'
 import type { FieldElement, GameDefinition } from '../game/types'
 import { getRobotSpec, DEFAULT_ROBOT_ID, AI_ROBOT_SPEC } from '../robots/specs'
 import { formatClock, formatHeading } from '../lib/format'
@@ -17,6 +19,7 @@ import { loadStats, recordMatch } from '../lib/stats'
 import { MatchAudio } from '../lib/audio'
 import {
   hubLightState,
+  rankingPointStatus,
   scoreBreakdown,
   shiftIndex,
   shiftSchedule,
@@ -67,6 +70,13 @@ async function ensureRapier(): Promise<void> {
 }
 
 const INITIAL_MESSAGE = 'Press W to drive. Collect FUEL and launch it into your HUB.'
+
+/**
+ * Impact speed that turns robot-to-robot contact into a G416 MAJOR FOUL. It is
+ * roughly three quarters of a robot's top speed: a deliberate hit, not a nudge
+ * while jockeying for a FUEL piece.
+ */
+const RAM_SPEED_MS = 3.4
 
 export class Simulation {
   private readonly sceneBundle: SceneBundle
@@ -121,6 +131,21 @@ export class Simulation {
   private controlsOpen = false
   private readonly toasts: ToastEntry[] = []
   private toastSeq = 0
+  /**
+   * Referee bookkeeping. The manual's rules are called here, from the physical
+   * state of the robots, not from the AI's good intentions.
+   */
+  private autoCrossed = false
+  private autoContactCooldown = 0
+  private pinTime = 0
+  private pinTier = 0
+  private pinTeam: TeamId | null = null
+  private readonly towerContactCooldown: Record<TeamId, number> = { red: 0, blue: 0 }
+  private readonly launchFoulCooldown: Record<TeamId, number> = { red: 0, blue: 0 }
+  private readonly ejections: Record<TeamId, number> = { red: 0, blue: 0 }
+  /** G416 ramming: per-alliance call cooldown, and the last contact edge. */
+  private readonly ramCooldown: Record<TeamId, number> = { red: 0, blue: 0 }
+  private wasTouching = false
   /** Adaptive graphics: rolling frame-rate evidence plus a settle delay. */
   private qualityLevel: QualityLevel = 0
   private qualityHold = 0
@@ -241,6 +266,9 @@ export class Simulation {
       onCollect: (team) => {
         if (team === player.team) simulation?.audio.play('collect')
       },
+      // G405: a launched FUEL that leaves the arena is a foul on the alliance
+      // that put it there, whether the driver meant it or not.
+      onOutOfField: (team) => simulation?.noteEjection(team),
     })
 
     simulation = new Simulation(
@@ -372,6 +400,22 @@ export class Simulation {
       return
     }
 
+    // Post-buzzer assessment window (§6.5): the robots are done driving, but
+    // FUEL still in the air is assessed for three seconds before scores finalize.
+    if (this.match.phase === 'review') {
+      for (const robot of this.robots) {
+        robot.setCommand({ forward: 0, strafe: 0, omega: 0 })
+        robot.step(dt)
+      }
+      this.world.step()
+      this.fuel.update(dt, this.robots)
+      this.match.update(dt)
+      this.handlePhaseChange()
+      this.syncHubLights()
+      this.concludeMatch()
+      return
+    }
+
     // AUTO is a real autonomous period: a scripted routine drives the player's
     // robot and the driver controls are locked, as the rules require.
     const autoDriving = this.match.phase === 'auto'
@@ -385,8 +429,22 @@ export class Simulation {
     } else {
       // Flywheels spin up while the trigger is held, so a shot needs a warm wheel.
       this.player.updateMechanism(dt, this.input.isDown('KeyF'))
-      if (this.input.isDown('KeyF') && !this.fuel.tryLaunch(this.player)) {
-        this.reportFireLock()
+      if (this.input.isDown('KeyF')) {
+        // G407: a HUB shot has to come from inside the ALLIANCE ZONE, counted to
+        // the bumpers rather than the chassis centre, so half a robot of overhang
+        // past the tape is still legal. The piece still leaves the robot (a real
+        // one can always fire), and the referee calls the MAJOR FOUL the moment
+        // it does.
+        const legal = inAllianceZone(
+          this.player.team,
+          this.player.getPose().x,
+          this.player.spec.lengthM / 2,
+        )
+        if (this.fuel.tryLaunch(this.player)) {
+          if (!legal) this.challengeLaunch(this.player.team)
+        } else {
+          this.reportFireLock()
+        }
       }
     }
 
@@ -394,7 +452,18 @@ export class Simulation {
       unit.brain.update(dt, this.aiWorld)
       unit.robot.updateMechanism(dt, unit.brain.wantsSpin())
       if (unit.brain.wantsLaunch()) {
-        this.fuel.tryLaunch(unit.robot)
+        // The AI never gives away 15 points: the launch is not issued at all
+        // until its bumpers are inside its own ALLIANCE ZONE (G407). This is the
+        // hard gate — the brain's own discipline is only the first check.
+        if (
+          inAllianceZone(
+            unit.robot.team,
+            unit.robot.getPose().x,
+            unit.robot.spec.lengthM / 2,
+          )
+        ) {
+          this.fuel.tryLaunch(unit.robot)
+        }
         unit.brain.clearLaunch()
       }
     }
@@ -407,17 +476,12 @@ export class Simulation {
 
     this.world.step()
     this.fuel.update(dt, this.robots)
+    this.monitorRules(dt)
     this.updateClimb(dt)
     this.match.update(dt)
     this.handlePhaseChange()
     this.syncHubLights()
-
-    if (this.match.complete && this.status === 'running') {
-      this.status = 'finished'
-      this.player.setCommand({ forward: 0, strafe: 0, omega: 0 })
-      this.audio.play('buzzer')
-      this.recordResult()
-    }
+    this.concludeMatch()
   }
 
   private syncHubLights(force = false): void {
@@ -476,6 +540,10 @@ export class Simulation {
           4,
         )
         break
+      case 'review':
+        this.audio.play('buzzer')
+        this.notify('MATCH UNDER REVIEW — SCORES FINAL IN 3 SECONDS', 'warn', 3)
+        break
       default:
         break
     }
@@ -516,6 +584,232 @@ export class Simulation {
     }
   }
 
+  /**
+   * Decrement the referee cooldowns, then run every rule that applies to the
+   * current match phase. Order matters: the AUTO crossing check has to see the
+   * phase before the clock advances past it.
+   */
+  private monitorRules(dt: number): void {
+    for (const team of ['red', 'blue'] as const) {
+      this.launchFoulCooldown[team] = Math.max(0, this.launchFoulCooldown[team] - dt)
+      this.towerContactCooldown[team] = Math.max(0, this.towerContactCooldown[team] - dt)
+      this.ramCooldown[team] = Math.max(0, this.ramCooldown[team] - dt)
+    }
+    this.autoContactCooldown = Math.max(0, this.autoContactCooldown - dt)
+    if (!this.match.isStarted || this.match.phase === 'complete') return
+    if (this.match.phase === 'auto') this.watchAutoCrossing()
+    if (this.match.phase !== 'auto') {
+      this.watchPinning(dt)
+      this.watchRamming()
+    }
+    this.watchTowerProtection()
+  }
+
+  /**
+   * G416: this is not combat robotics. Contact only happens in this sim when a
+   * robot drives into another, so a fresh impact above RAM_SPEED_MS is called as
+   * a MAJOR FOUL plus a YELLOW CARD — the rule's penalty for damaging contact.
+   * There is no damage model, so speed at the moment of contact stands in for it.
+   */
+  private watchRamming(): void {
+    const opponent = this.aiUnits[0]?.robot
+    if (!opponent) {
+      this.wasTouching = false
+      return
+    }
+    const touching = this.touching(this.player, opponent)
+    const wasTouching = this.wasTouching
+    this.wasTouching = touching
+    if (!touching || wasTouching) return
+    const mine = this.player.getPose()
+    const theirs = opponent.getPose()
+    // G420 owns contact with a TOWER-protected robot in the last 30 s; calling
+    // both would double the penalty for one impact.
+    if (
+      this.match.phase === 'endgame' &&
+      this.match.timeRemaining <= 30 &&
+      (this.inTowerZone(this.player) || this.inTowerZone(opponent))
+    ) {
+      return
+    }
+    const rammer = mine.speedMs >= theirs.speedMs ? this.player : opponent
+    const impact = Math.max(mine.speedMs, theirs.speedMs)
+    if (impact < RAM_SPEED_MS) return
+    if (this.ramCooldown[rammer.team] > 0) return
+    this.ramCooldown[rammer.team] = 3
+    this.callFoul(rammer.team, 'G416')
+  }
+
+  /**
+   * G403: in AUTO a robot may not *completely* cross the CENTER LINE. The rule
+   * is about the bumpers, so the chassis centre plus half a bumper has to be
+   * past x = 0 before it is a foul, and each contact while across is another
+   * MAJOR FOUL.
+   */
+  private watchAutoCrossing(): void {
+    const pose = this.player.getPose()
+    const halfLength = this.player.spec.lengthM / 2
+    const crossed = this.player.team === 'red' ? pose.x - halfLength > 0 : pose.x + halfLength < 0
+    if (!crossed) {
+      this.autoCrossed = false
+      return
+    }
+    if (!this.autoCrossed) {
+      this.autoCrossed = true
+      this.callFoul(this.player.team, 'G403')
+    }
+    if (this.autoContactCooldown > 0) return
+    for (const unit of this.aiUnits) {
+      if (!this.touching(this.player, unit.robot)) continue
+      this.autoContactCooldown = 1
+      this.callFoul(this.player.team, 'G403-CONTACT')
+      return
+    }
+  }
+
+  /**
+   * G418: pinning an opponent for more than 3 seconds is a MINOR FOUL, and every
+   * further 3 seconds is a MAJOR FOUL. A pin here is contact while the pinned
+   * robot is not moving and the aggressor is still driving into it.
+   */
+  private watchPinning(dt: number): void {
+    const opponent = this.aiUnits[0]?.robot
+    if (!opponent) return
+    const mine = this.player.getPose()
+    const theirs = opponent.getPose()
+    const separation = Math.hypot(mine.x - theirs.x, mine.z - theirs.z)
+    // Bumper contact, with a small tolerance: a pin needs actual contact, not
+    // two robots driving near each other.
+    const reach = (this.player.spec.lengthM + opponent.spec.lengthM) / 2 + 0.15
+    if (separation > reach + 0.1) {
+      this.pinTime = 0
+      this.pinTier = 0
+      this.pinTeam = null
+      return
+    }
+    let aggressor: TeamId | null = null
+    if (mine.speedMs >= 0.15 && theirs.speedMs < 0.25) aggressor = this.player.team
+    else if (theirs.speedMs >= 0.15 && mine.speedMs < 0.25) aggressor = opponent.team
+    if (!aggressor) {
+      this.pinTime = 0
+      this.pinTier = 0
+      this.pinTeam = null
+      return
+    }
+    const pinned = aggressor === this.player.team ? opponent : this.player
+    // G420 governs a robot on its TOWER in the last 30 s, not G418.
+    if (
+      this.match.phase === 'endgame' &&
+      this.match.timeRemaining <= 30 &&
+      this.inTowerZone(pinned)
+    ) {
+      this.pinTime = 0
+      this.pinTier = 0
+      this.pinTeam = null
+      return
+    }
+    if (aggressor !== this.pinTeam) {
+      this.pinTime = 0
+      this.pinTier = 0
+      this.pinTeam = aggressor
+    }
+    this.pinTime += dt
+    while (this.pinTime >= 3 * (this.pinTier + 1) && this.pinTier < 4) {
+      this.callFoul(aggressor, this.pinTier === 0 ? 'G418' : 'G418-TIMED')
+      this.pinTier += 1
+    }
+  }
+
+  /**
+   * G420: in the final 30 seconds nobody may contact an opponent robot that is
+   * on its TOWER, regardless of who initiated. No off-ground detection is
+   * modelled, so the LEVEL 3 award in the rule is not granted.
+   */
+  private watchTowerProtection(): void {
+    if (this.match.phase !== 'endgame' || this.match.timeRemaining > 30) return
+    for (const unit of this.aiUnits) {
+      for (const [attacker, defender] of [
+        [this.player, unit.robot],
+        [unit.robot, this.player],
+      ] as Array<[Robot, Robot]>) {
+        if (!this.inTowerZone(defender)) continue
+        if (!this.touching(attacker, defender)) continue
+        if (this.towerContactCooldown[attacker.team] > 0) continue
+        this.towerContactCooldown[attacker.team] = 2
+        this.callFoul(attacker.team, 'G420')
+      }
+    }
+  }
+
+  /** Same tower-docking footprint `updateClimb` uses. */
+  private inTowerZone(robot: Robot): boolean {
+    const tower = this.towers.get(robot.team)
+    if (!tower) return false
+    const pose = robot.getPose()
+    const towardField = tower.x < 0 ? 1 : -1
+    const zoneCenterX = tower.x + towardField * (this.game.tower.zoneDepthM / 2 + 0.3)
+    const insideX = Math.abs(pose.x - zoneCenterX) < this.game.tower.zoneDepthM / 2 + 0.35
+    const insideZ = Math.abs(pose.z - tower.z) < 0.85
+    return insideX && insideZ
+  }
+
+  /** Bumper-to-bumper contact, approximated by the two chassis footprints. */
+  private touching(a: Robot, b: Robot): boolean {
+    const first = a.getPose()
+    const second = b.getPose()
+    const separation = Math.hypot(first.x - second.x, first.z - second.z)
+    return separation <= (a.spec.lengthM + b.spec.lengthM) / 2 + 0.1
+  }
+
+  /** Call a foul and announce it with the manual's wording. */
+  private callFoul(team: TeamId, id: FoulId): void {
+    const foul = this.match.commitFoul(team, id)
+    this.notify(
+      `${foul.severity === 'major' ? 'MAJOR' : 'MINOR'} FOUL (${foul.id}) — ${foul.title}`,
+      'warn',
+      3,
+    )
+  }
+
+  /** One G407 call per volley, however many frames the trigger is held. */
+  private challengeLaunch(team: TeamId): void {
+    if (this.launchFoulCooldown[team] > 0) return
+    this.launchFoulCooldown[team] = 0.5
+    this.callFoul(team, 'G407')
+  }
+
+  /** G405: FUEL out of the field, escalating on repeat. */
+  private noteEjection(team: TeamId): void {
+    if (this.status !== 'running' || this.match.phase === 'complete') return
+    this.ejections[team] += 1
+    this.callFoul(team, this.ejections[team] > 1 ? 'G405-REPEAT' : 'G405')
+  }
+
+  /** Finalize once the review window closes. */
+  private concludeMatch(): void {
+    if (!this.match.complete || this.status !== 'running') return
+    this.status = 'finished'
+    for (const robot of this.robots) {
+      robot.setCommand({ forward: 0, strafe: 0, omega: 0 })
+    }
+    this.recordResult()
+  }
+
+  private resetLaws(): void {
+    this.autoCrossed = false
+    this.autoContactCooldown = 0
+    this.pinTime = 0
+    this.pinTier = 0
+    this.pinTeam = null
+    for (const team of ['red', 'blue'] as const) {
+      this.towerContactCooldown[team] = 0
+      this.launchFoulCooldown[team] = 0
+      this.ramCooldown[team] = 0
+      this.ejections[team] = 0
+    }
+    this.wasTouching = false
+  }
+
   private handleActions(): void {
     if (this.input.consume('KeyH')) this.toggleControls()
     if (this.input.consume('Escape')) {
@@ -526,7 +820,13 @@ export class Simulation {
       else if (this.status === 'paused') this.resume()
     }
     // A reset mid-AUTO would be a free redo of the routine, so it waits.
-    if (this.input.consume('KeyR') && this.match.phase !== 'auto') this.resetRobot()
+    if (
+      this.input.consume('KeyR') &&
+      this.match.phase !== 'auto' &&
+      this.match.phase !== 'review'
+    ) {
+      this.resetRobot()
+    }
     if (this.input.consume('Space')) this.toggleEstop()
     if (this.input.consume('KeyG')) {
       this.gridVisible = !this.gridVisible
@@ -682,8 +982,9 @@ export class Simulation {
     })
 
     if (this.mode === 'match') {
+      const penalties = this.match.penalties()
       this.notify(
-        `MATCH COMPLETE — RED ${this.match.scores.red} : ${this.match.scores.blue} BLUE`,
+        `MATCH COMPLETE — RED ${this.match.scores.red} : ${this.match.scores.blue} BLUE · FOULS RED ${penalties.red.minor + penalties.red.major} BLUE ${penalties.blue.minor + penalties.blue.major}`,
         'good',
         4,
       )
@@ -714,6 +1015,7 @@ export class Simulation {
     for (const unit of this.aiUnits) unit.brain.reset()
     this.playerAuto.reset()
     this.match.reset()
+    this.resetLaws()
     // Match preloads: FUEL staged in the hopper before the clock starts.
     const preload = Math.min(this.game.piece.preload, this.player.spec.fuelCapacity)
     for (const robot of this.robots) {
@@ -744,6 +1046,7 @@ export class Simulation {
     for (const unit of this.aiUnits) unit.brain.reset()
     this.playerAuto.reset()
     this.match.reset()
+    this.resetLaws()
     this.introRemaining = 0
     this.lastPhase = 'none'
     this.status = 'ready'
@@ -807,6 +1110,13 @@ export class Simulation {
     const now = performance.now()
     if (now < this.fireWarnUntil) return
     const shot = this.fuel.shotStatus(this.player)
+    // Outside the ALLIANCE ZONE the trigger is not locked, it is illegal: the
+    // shot would score and then cost 15 points (G407).
+    if (!shot.legalZone) {
+      this.fireWarnUntil = now + 1600
+      this.notify('OUTSIDE ALLIANCE ZONE — G407 MAJOR FOUL IF YOU SHOOT', 'warn', 1.8)
+      return
+    }
     if (shot.zone !== 'far') return
     this.fireWarnUntil = now + 1600
     this.notify('FIRE LOCKED — MOVE INSIDE YOUR HUB BAND', 'warn', 1.6)
@@ -917,7 +1227,8 @@ export class Simulation {
       hasTurret: this.player.spec.turret,
       turretDeg: Math.round((this.player.turretYaw * 180) / Math.PI),
       team: this.player.team,
-      timeLabel: formatClock(match.timeRemaining),
+      // The review window is not match time: the audience display holds 0:00.
+      timeLabel: match.phase === 'review' ? '0:00' : formatClock(match.timeRemaining),
       phase: match.phase,
       phaseLabel: match.phaseLabel(),
       redScore: match.scores.red,
@@ -941,8 +1252,20 @@ export class Simulation {
         autoWinner,
       ),
       breakdown: {
-        red: scoreBreakdown(this.game, match.fuelCounts.red, match.autoFuel.red, match.towerPoints.red),
-        blue: scoreBreakdown(this.game, match.fuelCounts.blue, match.autoFuel.blue, match.towerPoints.blue),
+        red: scoreBreakdown(
+          this.game,
+          match.fuelCounts.red,
+          match.autoFuel.red,
+          match.towerPoints.red,
+          match.foulPoints.red,
+        ),
+        blue: scoreBreakdown(
+          this.game,
+          match.fuelCounts.blue,
+          match.autoFuel.blue,
+          match.towerPoints.blue,
+          match.foulPoints.blue,
+        ),
       },
       fuelOnField: this.fuel.availableCount(),
       mode: this.mode,
@@ -964,6 +1287,13 @@ export class Simulation {
       scoreLimit: MODE_INFO[this.mode].targetScore ?? 0,
       autoFuel: { ...match.autoFuel },
       towerPoints: { ...match.towerPoints },
+      foulPoints: { ...match.foulPoints },
+      penalties: match.penalties(),
+      reviewing: match.assessing,
+      ranking: {
+        red: rankingPointStatus(match.fuelCounts.red, match.towerPoints.red),
+        blue: rankingPointStatus(match.fuelCounts.blue, match.towerPoints.blue),
+      },
       opponentPresent: match.hasOpponent,
       toasts: this.toasts.map((toast) => ({
         id: toast.id,

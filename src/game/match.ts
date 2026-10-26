@@ -1,5 +1,6 @@
 import { SCORING } from './fieldSpec'
 import type { GameDefinition } from './types'
+import { PenaltyLedger, type FoulDefinition, type FoulId, type PenaltyState } from './penalties'
 import { hubScoresAt } from '../sim/presentation'
 import type { MatchOutcome, MatchPhase, TeamId } from '../sim/types'
 
@@ -28,6 +29,10 @@ export interface MatchView {
   outcome: MatchOutcome
   started: boolean
   complete: boolean
+  /** Penalty points each alliance collected from the opponent's fouls. */
+  foulPoints: Record<TeamId, number>
+  /** Per-alliance foul bookkeeping (§6.6). */
+  penalties: PenaltyState
 }
 
 const opposite = (team: TeamId): TeamId => (team === 'red' ? 'blue' : 'red')
@@ -49,6 +54,9 @@ export class MatchController {
   readonly towerPoints: Record<TeamId, number> = { red: 0, blue: 0 }
   readonly autoFuel: Record<TeamId, number> = { red: 0, blue: 0 }
   readonly activeHub: Record<TeamId, boolean> = { red: true, blue: true }
+  /** Penalty points awarded to this alliance from its opponent's fouls. */
+  readonly foulPoints: Record<TeamId, number> = { red: 0, blue: 0 }
+  readonly ledger = new PenaltyLedger()
   outcome: MatchOutcome = 'in-progress'
 
   private started = false
@@ -84,6 +92,9 @@ export class MatchController {
     this.towerPoints.blue = 0
     this.autoFuel.red = 0
     this.autoFuel.blue = 0
+    this.foulPoints.red = 0
+    this.foulPoints.blue = 0
+    this.ledger.reset()
     this.activeHub.red = this.game.hub.activeInAuto
     this.activeHub.blue = this.game.hub.activeInAuto
     this.autoClimbs.red = 0
@@ -103,6 +114,9 @@ export class MatchController {
     this.towerPoints.blue = 0
     this.autoFuel.red = 0
     this.autoFuel.blue = 0
+    this.foulPoints.red = 0
+    this.foulPoints.blue = 0
+    this.ledger.reset()
     this.activeHub.red = true
     this.activeHub.blue = true
     this.autoClimbs.red = 0
@@ -148,6 +162,9 @@ export class MatchController {
         this.enterEndgame()
         break
       case 'endgame':
+        this.enterReview()
+        break
+      case 'review':
         this.finish()
         break
       default:
@@ -187,6 +204,17 @@ export class MatchController {
     this.activeHub.blue = this.game.hub.activeInEndgame
   }
 
+  /**
+   * Post-buzzer assessment window (§6.5): FUEL in flight is still assessed for
+   * 3 s after TELEOP reaches zero, and TELEOP TOWER points are assessed after
+   * the same window (or when every robot has come to rest). The audience display
+   * shows this as "MATCH UNDER REVIEW" rather than a running clock.
+   */
+  private enterReview(): void {
+    this.phase = 'review'
+    this.timeRemaining = SCORING.deactivationGraceS
+  }
+
   private finish(): void {
     this.phase = 'complete'
     this.timeRemaining = 0
@@ -219,6 +247,30 @@ export class MatchController {
       if (this.phase === 'auto') this.autoFuel[team] += 1
     }
     return points
+  }
+
+  /**
+   * Call a foul on `team` and credit the penalty points to its opponent, the way
+   * the FMS does (§6.6). Returns the definition so the caller can announce it.
+   */
+  commitFoul(team: TeamId, id: FoulId): FoulDefinition {
+    const definition = this.ledger.commit(team, id)
+    const opponent = opposite(team)
+    if (this.started && this.phase !== 'complete') {
+      this.scores[opponent] += definition.points
+      this.foulPoints[opponent] += definition.points
+    }
+    return definition
+  }
+
+  /** Fouls this alliance committed, for the HUD and the results screen. */
+  penalties(): PenaltyState {
+    return this.ledger.state()
+  }
+
+  /** True during the 3 s post-buzzer assessment window (§6.5). */
+  get assessing(): boolean {
+    return this.phase === 'review'
   }
 
   /**
@@ -281,6 +333,8 @@ export class MatchController {
         return 'SHIFT 4'
       case 'endgame':
         return 'END GAME'
+      case 'review':
+        return 'UNDER REVIEW'
       case 'complete':
         return 'COMPLETE'
       default:
@@ -301,6 +355,8 @@ export class MatchController {
       outcome: this.outcome,
       started: this.started,
       complete: this.complete,
+      foulPoints: { ...this.foulPoints },
+      penalties: this.ledger.state(),
     }
   }
 }
