@@ -273,9 +273,11 @@ export function StartScreen({
               <strong>
                 {band.minM.toFixed(1)}–{band.maxM.toFixed(1)} m
               </strong>{' '}
-              for this robot — and the hood has to be pointed at the opening. Close to the HUB the
-              wheel throttles down so the ball still drops through the opening instead of sailing
-              over it; only a shot from beyond the band is locked out. A drum dumper keeps throwing
+              for this robot — and the hood has to be pointed at the opening. The HUB only takes FUEL
+              launched from your own ALLIANCE ZONE: from the middle of the field the rim glass turns
+              the piece away and the launch still costs a MAJOR FOUL. Close to the HUB the wheel
+              throttles down so the ball still drops through the opening instead of sailing over it;
+              only a shot from beyond the band is locked out. A drum dumper keeps throwing
               four-FUEL volleys on its own cycle for as long as you hold the trigger, so you can
               empty a 50-FUEL hopper while the swerve modules keep you lined up.
             </p>

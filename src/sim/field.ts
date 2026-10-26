@@ -128,6 +128,21 @@ function bumpGeometry(
   return geometry
 }
 
+/**
+ * Yaw of the HUB's six clear funnel panels, in radians.
+ *
+ * The funnel is a six-panel polycarbonate cone whose flats face +-z, which puts
+ * a panel JOINT — the longest point of the rim — on the +-x axis, i.e. pointing
+ * at the CENTER LINE and at the ALLIANCE WALL. A six-segment cylinder from
+ * three.js starts half a panel round from that, so the glass used to be drawn 30
+ * degrees out of phase with the barrier it stands for: the rim's tallest point
+ * facing the middle of the field was drawn as an open panel edge instead of the
+ * corner that sits there in the CAD. Rotating the glass by half a panel puts
+ * every glass corner back on a panel joint, so the lip that a shot from the
+ * CENTER LINE hits is the one you can see.
+ */
+const FUNNEL_GLASS_YAW = -Math.PI / 6
+
 /** Top deck of a HUB: a square plate with the hexagonal FUEL opening cut out. */
 function hubTopPlate(width: number, depth: number, openingRadius: number): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape()
@@ -137,8 +152,10 @@ function hubTopPlate(width: number, depth: number, openingRadius: number): THREE
   shape.lineTo(-width / 2, depth / 2)
   shape.closePath()
   const hole = new THREE.Path()
+  // Cut in phase with the funnel: the plate's corners sit on the same joints as
+  // the glass, which after `FUNNEL_GLASS_YAW` is on the +-x axis.
   for (let i = 0; i < 6; i += 1) {
-    const angle = Math.PI / 6 + (i * Math.PI) / 3
+    const angle = (i * Math.PI) / 3
     const x = Math.cos(angle) * openingRadius
     const y = Math.sin(angle) * openingRadius
     if (i === 0) hole.moveTo(x, y)
@@ -692,7 +709,8 @@ export function buildField(
 
     // The six-panel funnel: 41.932 in across flats at the 72.00 in rim, tapering
     // to the 30 x 27 in throat. A six-segment cylinder puts a flat on +-z, which
-    // is how the CAD has it oriented.
+    // is how the CAD has it oriented; `FUNNEL_GLASS_YAW` spins the glass half a
+    // panel so its corners land on the panel joints the colliders below use.
     // Clear polycarbonate, not a dark cone: the interior and the six-panel
     // construction read through it from the chase camera.
     const funnel = new THREE.Mesh(
@@ -708,6 +726,7 @@ export function buildField(
       }),
     )
     funnel.position.set(el.x, (funnelBase + rimH) / 2, el.z)
+    funnel.rotation.y = FUNNEL_GLASS_YAW
     funnel.castShadow = false
     group.add(funnel)
 
@@ -717,7 +736,8 @@ export function buildField(
     const slant = new THREE.Vector3()
     const upAxis = new THREE.Vector3(0, 1, 0)
     for (let i = 0; i < 6; i += 1) {
-      const phi = Math.PI / 6 + (i * Math.PI) / 3
+      // One extrusion on each joint of the rotated glass (see FUNNEL_GLASS_YAW).
+      const phi = (i * Math.PI) / 3
       const baseX = el.x + Math.cos(phi) * throatCircum
       const baseZ = el.z + Math.sin(phi) * throatCircum
       const topX = el.x + Math.cos(phi) * rimCircum
@@ -737,19 +757,23 @@ export function buildField(
       material(0x2b353f, 0.5, 0.5),
     )
     rimBand.position.set(el.x, rimH - 0.02, el.z)
+    rimBand.rotation.y = FUNNEL_GLASS_YAW
     rimBand.castShadow = false
     group.add(rimBand)
 
     // Physics for the funnel: six panels around the opening, so a FUEL thrown
     // short bounces off the funnel instead of passing through it while the
     // middle stays open for scoring. Close to vertical is deliberate — a 13
-    // degree lean changes nothing a robot can feel.
+    // degree lean changes nothing a robot can feel. The panels are in phase with
+    // the glass, so the rim's corner faces the CENTER LINE, and each one is
+    // sized off its own apothem so the six of them close the ring: sized off the
+    // smaller scoring apothem they left a 4 cm notch at every corner.
     const panelThickness = 0.035
     // Sit the panels just outside the scoring radius, and stop them a little
     // below the rim, so a FUEL that clears the rim is never clipped by a collider
     // it cannot see.
     const panelApothem = apothem + 0.035
-    const panelWidth = (apothem * 2) / Math.sqrt(3)
+    const panelWidth = (panelApothem * 2) / Math.sqrt(3)
     const panelHeight = rimH - funnelBase - 0.09
     for (let i = 0; i < 6; i += 1) {
       const phi = Math.PI / 6 + (i * Math.PI) / 3

@@ -181,7 +181,10 @@ Shots are projectiles, not homing darts:
   rule (real robots can fire from anywhere). The *zone* gate is a real rule: G407 only permits a
   launch while the bumpers are at least partly inside the robot's ALLIANCE ZONE. The AI obeys it
   by driving back into its own zone before firing; the player is not locked out, so a shot from
-  the neutral zone still leaves the launcher and costs a 15-point MAJOR FOUL instead.
+  the neutral zone still leaves the launcher — the HUB's rim glass turns it away at the opening and
+  the launch costs a 15-point MAJOR FOUL. A lob arrives at the HUB almost vertically, so no amount
+  of rim geometry stops it on its own: the funnel is what rejects it, which is why the middle of
+  the field is worth nothing.
 - **Lead while driving.** The ball inherits the launcher's velocity, so the turret aims at the HUB
   pulled back along that motion by the ball's *damped* travel time. A turret tracks the HUB in
   world space and therefore only carries the chassis translation; a fixed launcher is bolted on,
@@ -207,12 +210,13 @@ FUEL is not magnetic — the intake is a front roller with a real mouth:
   robot's width plus a small funnel, and within reach of the roller. A ball behind or beside the
   chassis is never eaten. Faster driving extends the sweep distance, so a rolling pickup is
   easier than a stationary one.
-- **DEPOT piles.** 24 FUEL start in each of the two DEPOTs, piled behind the 1 in steel barrier
-  in two loose layers. A robot has to drive nose-first into the pile and reach over the barrier.
+- **DEPOT piles.** 24 FUEL start in each of the two DEPOTs, laid in one flat 3 × 4 block behind the
+  1 in steel barrier. A robot has to drive nose-first into the pile and reach over the barrier.
 - **OUTPOST chutes.** 24 FUEL start stacked in each 15° OUTPOST chute at 0.72 m. They drop out
   of the chute mouth onto the carpet beside the OUTPOST and have to be collected from there.
 - **Neutral corral.** The remaining pieces sit in a 5.23 m × 1.83 m band across the CENTER LINE,
-  staged as a jittered loose layer (the real field corrals 360–408 pieces there).
+  staged as one flat rectangular sheet — 12 × 8 per half, evenly spaced and centred on the
+  corral (the real field corrals 360–408 pieces there).
 - **Preload.** Up to 8 pieces start in each hopper (the legal maximum), regardless of how big
   the hopper is.
 - **HUB exits.** Scored FUEL falls out of one of the HUB's four neutral-zone exits, drops the
@@ -285,7 +289,7 @@ simplified approximation and is **not competition-accurate**.
 | --- | --- | --- |
 | Field | 16.541 m × 8.069 m (651.22 in × 317.688 in) carpet between the ALLIANCE WALLS and the long guardrails; 4.242 m (167.00 in) from each ALLIANCE WALL is the ALLIANCE ZONE line, so the NEUTRAL ZONE is the middle 334.00 in | 2026 Drawings FE-2026, Manual §5.2–5.3 |
 | Guardrails | 0.508 m (20 in) clear polycarbonate in aluminium rails on posts, with four 0.965 m (38 in) gates (two per side) | §5.2 |
-| HUB | 1.194 m square (47.00 in), walls to 1.273 m (50.12 in), roof deck 1.515 m (59.64 in), funnel rim 1.829 m (72.00 in); scoring hexagon 1.065 m across flats (41.932 in) / 1.230 m across corners (48.42 in); four base exits facing the NEUTRAL ZONE. Centre 3.645 m (143.50 in) off the CENTER LINE and 4.626 m (182.11 in) from its ALLIANCE WALL, with its alliance-side face flush with the ALLIANCE ZONE line | GE-26300, §5.4 |
+| HUB | 1.194 m square (47.00 in), walls to 1.273 m (50.12 in), roof deck 1.515 m (59.64 in), funnel rim 1.829 m (72.00 in); scoring hexagon 1.065 m across flats (41.932 in) / 1.230 m across corners (48.42 in), six clear panels, corners on the field's long axis so a panel joint faces the CENTER LINE and the ALLIANCE WALL; four base exits facing the NEUTRAL ZONE. Centre 3.645 m (143.50 in) off the CENTER LINE and 4.626 m (182.11 in) from its ALLIANCE WALL, with its alliance-side face flush with the ALLIANCE ZONE line | GE-26300, §5.4 |
 | HUB lights | Four ~1.02 m (40 in) RGB bars on the top angles: alliance color at 100%; pulse 3 s *before* deactivation; white chase in TRANSITION; off when inactive. (That pre-deactivation pulse is a separate rule from the 3 s post-deactivation scoring window in §6.5.) | §5.4 Table 5-3 |
 | BUMP | 1.128 m deep (44.40 in) × 1.856 m wide (73.08 in) × 0.165 m crest (6.51 in), 0.0155 m (0.61 in) base lip and 15° alliance-colored HDPE ramps with a flat crest; two per HUB, flanking it at |z| = 1.446 m | GE-26100, §5.5 |
 | TRENCH | 1.194 m deep (47.00 in) × 1.668 m wide (65.65 in) × 1.022 m tall (40.25 in); 1.279 m × 0.565 m underpass (50.34 × 22.25 in); one outboard of each BUMP at |z| = 3.284 m | GE-26200, §5.6 |

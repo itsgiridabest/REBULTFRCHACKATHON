@@ -37,6 +37,14 @@ interface FuelBall {
   exitTeam: TeamId | null
   /** Set once this shot has been reported as leaving the FIELD (G405). */
   outOfField: boolean
+  /**
+   * Was this shot launched with the BUMPERS at least partly inside the robot's
+   * own ALLIANCE ZONE (G407)? The HUB only accepts FUEL that comes over its rim
+   * from that side: a piece launched from the NEUTRAL ZONE, i.e. from the middle
+   * of the field, meets the outside of the clear funnel glass and is rejected
+   * there instead of dropping through the opening.
+   */
+  launchedInZone: boolean
 }
 
 export interface StagedPiece {
@@ -73,39 +81,49 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Lay pieces out on a jittered grid instead of pure random scatter, matching
- * the real staging: piles in each DEPOT, stacks in each OUTPOST chute and a
- * loose band in the neutral-zone corral. Elevated zones (chutes) drop their
- * pieces into place under gravity.
+ * Lay pieces out in tidy rectangular grids: whole rows and columns, even
+ * spacing, centred in each staging zone with no jitter. Match-start FUEL is
+ * staged by hand in the real game — one flat sheet across the neutral-zone
+ * corral, a small block in each DEPOT and a stack in each OUTPOST chute — so
+ * the sim uses the same clean layout instead of a random scatter. Elevated
+ * zones (chutes) still sit above the carpet and settle under gravity.
  */
 export function stagePieces(game: GameDefinition): StagedPiece[] {
-  const rng = mulberry32(0x1234)
   const points: StagedPiece[] = []
   const radius = game.piece.radiusM
+  /** One ball diameter plus a finger gap: neighbours never touch or overlap. */
+  const spacing = radius * 2 + 0.012
   for (const zone of game.piece.spawnZones) {
     const layers = Math.max(1, zone.layers ?? 1)
     const perLayer = Math.ceil(zone.count / layers)
     const aspect = zone.widthM / Math.max(0.1, zone.depthM)
-    const columns = Math.max(1, Math.round(Math.sqrt(perLayer * aspect)))
-    const rows = Math.max(1, Math.ceil(perLayer / columns))
-    const cellWidth = zone.widthM / columns
-    const cellDepth = zone.depthM / rows
-    const jitter = Math.min(cellWidth, cellDepth) * 0.16
-    const baseY = zone.heightM ?? radius + 0.012
+    // Only as many pieces across and down as physically fit, so the grid stays
+    // a clean array inside the staged area.
+    const maxColumns = Math.max(1, Math.floor(zone.widthM / spacing))
+    const maxRows = Math.max(1, Math.floor(zone.depthM / spacing))
+    let columns = Math.max(
+      1,
+      Math.min(maxColumns, Math.ceil(Math.sqrt(perLayer * aspect))),
+    )
+    let rows = Math.ceil(perLayer / columns)
+    if (rows > maxRows) {
+      rows = maxRows
+      columns = Math.max(1, Math.min(maxColumns, Math.ceil(perLayer / rows)))
+      rows = Math.ceil(perLayer / columns)
+    }
+    const stepX = zone.widthM / columns
+    const stepZ = zone.depthM / rows
+    const baseY = zone.heightM ?? radius + 0.002
+    const layerStep = radius * 2 + 0.002
     for (let i = 0; i < zone.count; i += 1) {
       const layer = Math.floor(i / perLayer)
       const index = i % perLayer
       const column = index % columns
       const row = Math.floor(index / columns)
       points.push({
-        x: zone.x - zone.widthM / 2 + (column + 0.5) * cellWidth + (rng() - 0.5) * jitter,
-        // Keep every piece above the carpet even with the jitter applied, or a
-        // staged FUEL spawns half-sunk in the floor.
-        y: Math.max(
-          radius,
-          baseY + layer * (radius * 2 + 0.006) + (rng() - 0.5) * jitter * 0.5,
-        ),
-        z: zone.z - zone.depthM / 2 + (row + 0.5) * cellDepth + (rng() - 0.5) * jitter,
+        x: zone.x + (column - (columns - 1) / 2) * stepX,
+        y: baseY + layer * layerStep,
+        z: zone.z + (row - (rows - 1) / 2) * stepZ,
       })
     }
   }
@@ -242,6 +260,7 @@ export class FuelManager {
       prevZ: spawn.z,
       exitTeam: null,
       outOfField: false,
+      launchedInZone: true,
     }
   }
 
@@ -463,6 +482,16 @@ export class FuelManager {
     const dz = sampleZ - hub.z
     if (dx * dx + dz * dz > radius * radius) return
 
+    // A piece launched from the middle of the field — from the NEUTRAL ZONE, past
+    // the ALLIANCE ZONE line — comes down onto the outside of the funnel glass,
+    // not into the opening. The rim is square to a shot from the CENTER LINE, so
+    // it is turned away there and falls back onto the carpet: no point, and the
+    // MAJOR FOUL for the illegal launch still stands.
+    if (!ball.launchedInZone) {
+      this.rejectAtGlass(ball, hub, dx, dz)
+      return
+    }
+
     // Report the point where the piece crossed the rim plane, not the frame it
     // happened to be on a 60 Hz step later.
     const points = this.callbacks.onScore(owner, {
@@ -479,6 +508,39 @@ export class FuelManager {
     ball.exitTeam = owner
     ball.shotTime = 0
     ball.respawnIn = points > 0 ? 0.75 + this.random() * 0.5 : 1.1
+  }
+
+  /**
+   * Turn a shot that came from the wrong half of the field away from the HUB.
+   *
+   * The piece is dropped onto the rim on the side it arrived from and pushed
+   * back out over it, so it lands beside the HUB instead of inside it. It stays
+   * in play as a normal loose FUEL piece once it comes down.
+   */
+  private rejectAtGlass(ball: FuelBall, hub: FieldElement, dx: number, dz: number): void {
+    const length = Math.hypot(dx, dz) || 1
+    const nx = dx / length
+    const nz = dz / length
+    // Outside the rim by a ball radius, so the piece is visibly on the glass
+    // rather than appearing inside the opening it just failed to enter.
+    const standoff = this.game.hub.openingRadiusM + this.game.piece.radiusM + 0.02
+    const x = hub.x + nx * standoff
+    const z = hub.z + nz * standoff
+    const y = ball.body.translation().y
+    ball.body.setTranslation({ x, y, z }, true)
+    ball.body.setLinvel({ x: nx * 1.6, y: 0.55, z: nz * 1.6 }, true)
+    ball.body.setAngvel({ x: nz * 3, y: 0, z: -nx * 3 }, true)
+    // Keep the swept scoring check from re-reading the old, inside-the-rim
+    // position on the next step.
+    ball.prevX = x
+    ball.prevY = y
+    ball.prevZ = z
+    ball.shotTime = 0
+    // It is loose FUEL from here on: no second attempt at the opening, no HUB
+    // processing, no piece count lost. It just falls beside the HUB and rolls.
+    ball.mode = 'field'
+    ball.owner = null
+    ball.exitTeam = null
   }
 
   private pickUp(robot: Robot, ball: FuelBall, silent = false): void {
@@ -669,6 +731,15 @@ export class FuelManager {
     ball.prevX = muzzleX
     ball.prevY = MUZZLE_Y
     ball.prevZ = muzzleZ
+    // G407 decides whether the HUB will take this piece. A launch only counts
+    // while the bumpers are partially or fully inside the robot's ALLIANCE ZONE,
+    // so a robot with half a chassis of overhang past the tape is still legal —
+    // the same reading the referee uses, and the same test the HUD shows.
+    ball.launchedInZone = inAllianceZone(
+      robot.team,
+      robot.getPose().x,
+      robot.spec.lengthM / 2,
+    )
   }
 
   /**
@@ -815,6 +886,7 @@ export class FuelManager {
       ball.shotTime = 0
       ball.exitTeam = null
       ball.outOfField = false
+      ball.launchedInZone = true
       ball.body.setEnabled(true)
       ball.body.setTranslation({ x: spawn.x, y: spawn.y, z: spawn.z }, true)
       ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
@@ -842,6 +914,7 @@ export class FuelManager {
     ball.respawnIn = 0
     ball.shotTime = 0
     ball.outOfField = false
+    ball.launchedInZone = true
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x, y, z }, true)
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
@@ -872,6 +945,7 @@ export class FuelManager {
     ball.exitTeam = null
     ball.respawnIn = 0
     ball.shotTime = 0
+    ball.launchedInZone = true
     ball.body.setEnabled(true)
     ball.body.setTranslation({ x, y, z: exitZ }, true)
     ball.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)

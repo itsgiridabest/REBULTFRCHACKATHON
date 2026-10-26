@@ -36,12 +36,21 @@ function createHubWorld() {
   return { world, scene, field, robot }
 }
 
-/** Park the robot in its HUB's band, nose on the HUB, and load one piece. */
+/**
+ * Park the robot in its HUB's band, nose on the HUB, and load one piece.
+ *
+ * The spot is inside the ALLIANCE ZONE: the HUB only takes FUEL launched from
+ * its own side (G407), so a scoring robot stands between its HUB and its
+ * ALLIANCE WALL, never beside the HUB in the NEUTRAL ZONE.
+ */
 function standAndLoad(fuel: FuelManager, robot: Robot): void {
   expect(fuel.preload(robot, 1)).toBe(1)
-  robot.body.setTranslation({ x: HUB.x + 4.2, y: 0.16, z: HUB.z }, true)
+  const x = HUB.x - 3.0
+  const z = HUB.z - 1.9
+  const yaw = Math.atan2(HUB.x - x, HUB.z - z)
+  robot.body.setTranslation({ x, y: 0.16, z }, true)
   robot.body.setRotation(
-    { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
+    { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
     true,
   )
   robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -129,6 +138,48 @@ describe('HUB scoring in match mode', () => {
 
     // Processed anyway: the piece falls back out of a HUB exit into play.
     runUntil(world, fuel, robot, () => false, 420)
+    expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
+
+    fuel.dispose()
+    field.dispose()
+    robot.dispose(world)
+    world.free()
+  })
+
+  it('turns a shot from the middle of the field away at the HUB glass', () => {
+    const { world, scene, field, robot } = createHubWorld()
+    const match = new MatchController(REBUILT)
+    match.start()
+    let inactive = 0
+    const fuel = new FuelManager(world, scene, REBUILT, {
+      onScore: (team) => match.scoreFuel(team),
+      onInactive: () => {
+        inactive += 1
+      },
+    })
+
+    // Standing on the CENTER LINE, HUB in range and the hood on it: the cheap
+    // point from the middle of the field that G407 exists to stop.
+    expect(fuel.preload(robot, 1)).toBe(1)
+    robot.body.setTranslation({ x: 0, y: 0.16, z: HUB.z }, true)
+    robot.body.setRotation(
+      { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
+      true,
+    )
+    robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    robot.shooterRpm = 1
+    const shot = fuel.shotStatus(robot)
+    expect(shot.zone).toBe('good')
+    expect(shot.legalZone).toBe(false)
+    expect(fuel.tryLaunch(robot)).toBe(true)
+
+    // Long enough for the rejected piece to come down and be recycled into play.
+    runUntil(world, fuel, robot, () => false, 560)
+
+    // No point, no HUB processing: the piece was turned away, not taken.
+    expect(match.scores.red).toBe(0)
+    expect(match.fuelCounts.red).toBe(0)
+    expect(inactive).toBe(0)
     expect(fuel.availableCount() + robot.heldFuel).toBe(REBUILT.piece.count)
 
     fuel.dispose()

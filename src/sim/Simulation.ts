@@ -1111,10 +1111,11 @@ export class Simulation {
     if (now < this.fireWarnUntil) return
     const shot = this.fuel.shotStatus(this.player)
     // Outside the ALLIANCE ZONE the trigger is not locked, it is illegal: the
-    // shot would score and then cost 15 points (G407).
+    // piece still leaves the launcher, the HUB glass turns it away at the rim and
+    // the alliance pays 15 points for the launch (G407).
     if (!shot.legalZone) {
       this.fireWarnUntil = now + 1600
-      this.notify('OUTSIDE ALLIANCE ZONE — G407 MAJOR FOUL IF YOU SHOOT', 'warn', 1.8)
+      this.notify('OUTSIDE ALLIANCE ZONE — THE HUB GLASS WILL REJECT IT', 'warn', 1.8)
       return
     }
     if (shot.zone !== 'far') return

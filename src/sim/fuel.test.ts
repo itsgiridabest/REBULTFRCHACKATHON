@@ -280,13 +280,15 @@ describe('FuelManager', () => {
 
     // The turret's band at full flywheel speed is ~3.0-8.4 m from the robot
     // centre; every one of these shots has to drop through the 0.53 m opening
-    // instead of landing short or hitting the HUB face. Spots are on-field, so
-    // the long ones are diagonal rather than straight back from the HUB.
+    // instead of landing short or hitting the HUB face. Every spot is inside the
+    // ALLIANCE ZONE, because a HUB shot from the NEUTRAL ZONE is turned away at
+    // the rim glass, and the long ones are diagonal rather than straight back
+    // from the HUB.
     const spots = [
       { x: hub.x - 3.4, z: 0 },
-      { x: -0.3, z: 1.4 },
-      { x: 0.85, z: 2.15 },
-      { x: 1.9, z: 3.3 },
+      { x: hub.x - 2.6, z: 2.6 },
+      { x: hub.x - 4.0, z: -2.35 },
+      { x: hub.x - 3.95, z: 3.0 },
     ]
     for (const spot of spots) {
       hit = undefined
@@ -341,8 +343,10 @@ describe('FuelManager', () => {
     })
 
     expect(collectSomeFuel(fuel, robot)).toBe(true)
-    robot.body.setTranslation({ x: 0, y: 0.16, z: 1.2 }, true)
-    const yaw = Math.atan2(hub.x - 0, hub.z - 1.2)
+    // Inside the ALLIANCE ZONE, which is where a HUB shot has to come from.
+    const stand = { x: hub.x - 3.35, z: 1.1 }
+    robot.body.setTranslation({ x: stand.x, y: 0.16, z: stand.z }, true)
+    const yaw = Math.atan2(hub.x - stand.x, hub.z - stand.z)
     robot.body.setRotation(
       { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
       true,
@@ -392,10 +396,10 @@ describe('FuelManager', () => {
       robot.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     }
 
-    // Standing on the HUB: the trigger is NOT locked. The wheel bleeds down so
-    // the steep arc still drops through the opening, the way a driver feathers
-    // the trigger instead of backing away.
-    standAt(hub.x + 1.5, hub.z)
+    // Nose to the HUB from the ALLIANCE ZONE side: the trigger is NOT locked.
+    // The wheel bleeds down so the steep arc still drops through the opening,
+    // the way a driver feathers the trigger instead of backing away.
+    standAt(hub.x - 1.45, hub.z)
     const close = fuel.shotStatus(robot)
     expect(close.zone).toBe('good')
     expect(close.exitSpeedMs).toBeLessThan(robot.spec.shooterExitSpeedMs)
@@ -415,8 +419,8 @@ describe('FuelManager', () => {
     expect(fuel.tryLaunch(robot)).toBe(false)
     expect(robot.heldFuel).toBe(heldBefore)
 
-    // Inside the painted band the shot is allowed.
-    standAt(0.85, 2.15)
+    // Inside the painted band, and inside the ALLIANCE ZONE, the shot is allowed.
+    standAt(hub.x - 2.6, 2.6)
     expect(fuel.insideShootingBand(robot)).toBe(true)
     expect(fuel.tryLaunch(robot)).toBe(true)
     expect(robot.heldFuel).toBeLessThan(heldBefore)
@@ -616,9 +620,13 @@ describe('FuelManager', () => {
       onInactive: () => undefined,
     })
     expect(fuel.preload(robot, 12)).toBe(12)
-    robot.body.setTranslation({ x: hub.x + 4.4, y: 0.16, z: hub.z }, true)
+    // In the ALLIANCE ZONE, hood on the HUB: the only place a volley can score.
+    const standX = hub.x - 2.9
+    const standZ = hub.z + 2.6
+    const yaw = Math.atan2(hub.x - standX, hub.z - standZ)
+    robot.body.setTranslation({ x: standX, y: 0.16, z: standZ }, true)
     robot.body.setRotation(
-      { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) },
+      { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
       true,
     )
     robot.shooterRpm = 1

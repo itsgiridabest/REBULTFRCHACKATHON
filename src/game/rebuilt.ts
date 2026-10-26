@@ -174,14 +174,15 @@ export const REBUILT: GameDefinition = {
     spawnZones: [
       // NEUTRAL ZONE corral (§6.3.4): two mirrored halves of the 206 x 72 in
       // staging area, separated by the 2 in centre divider. Each half is 102 in
-      // (2.5908 m) along x and 72 in (1.8288 m) across, staged two pieces deep.
+      // (2.5908 m) along x and 72 in (1.8288 m) across, staged as one flat
+      // rectangular sheet of FUEL.
       {
         x: CORRAL.centerXM,
         z: 0,
         widthM: CORRAL.halfLengthM,
         depthM: CORRAL.depthM,
         count: CORRAL.countPerHalf,
-        layers: 2,
+        layers: 1,
       },
       {
         x: -CORRAL.centerXM,
@@ -189,11 +190,12 @@ export const REBUILT: GameDefinition = {
         widthM: CORRAL.halfLengthM,
         depthM: CORRAL.depthM,
         count: CORRAL.countPerHalf,
-        layers: 2,
+        layers: 1,
       },
-      // 24 FUEL per DEPOT (12 per alliance), piled inside the steel barrier.
-      { x: -DEPOT.centerXM, z: DEPOT.centerZM, widthM: 0.6, depthM: 1.0, count: 12, layers: 2 },
-      { x: DEPOT.centerXM, z: -DEPOT.centerZM, widthM: 0.6, depthM: 1.0, count: 12, layers: 2 },
+      // 24 FUEL per DEPOT (12 per alliance), laid in a flat block inside the steel
+      // barrier.
+      { x: -DEPOT.centerXM, z: DEPOT.centerZM, widthM: 0.6, depthM: 1.0, count: 12, layers: 1 },
+      { x: DEPOT.centerXM, z: -DEPOT.centerZM, widthM: 0.6, depthM: 1.0, count: 12, layers: 1 },
       // 24 FUEL per OUTPOST chute (12 per alliance). The chute itself sits outside
       // the ALLIANCE WALL, so the eight pieces a side spill into the corner of the
       // alliance zone at 0.72 m, as they do when a Human Player loads them.
